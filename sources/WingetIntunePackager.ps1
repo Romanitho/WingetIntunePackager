@@ -8,6 +8,15 @@ https://github.com/Romanitho/Winget-Intune-Packager
 
 #Requires -PSEdition Desktop 
 
+# Packaging directives (plain comments when the script is run directly).
+#_pragma App.Windowed
+#_pragma App.Silence Error
+#_pragma Resources.Icon $PSScriptRoot/WingetIntunePackager.ico
+#_pragma Resources.Product 'Winget Intune Packager'
+#_pragma Resources.Title 'Intune Winget app packager'
+#_pragma Resources.Copyright 'Romanitho'
+#_pragma Resources.Version $env:Version
+
 ### APP INFO ###
 
 #Winget Intune Packager version

@@ -67,18 +67,15 @@ jobs:
           "Setting Version Number"
           [String]$Version="$env:Version"
           "Version is $Version"
-          "Installing Module PS2EXE"
-          Install-Module -Name ps2exe -force
-          "Impoting Module PS2EXE"
-          Import-Module -Name ps2exe
+          "Installing Module ps12exe"
+          Install-Module -Name ps12exe -force
+          "Importing Module ps12exe"
+          Import-Module -Name ps12exe
           "Setting App Info"
           $Input = ".\sources\WingetIntunePackager.ps1"
           $Output = ".\WingetIntunePackager.exe"
-          $Icon = ".\sources\WingetIntunePackager.ico"
-          $Title = "Winget Intune Packager"
-          $Description = "Intune Winget app packager"
           "Creating EXE"
-          Invoke-PS2EXE -inputFile $Input -outputFile $Output -iconFile $Icon  -product $Title -version $Version -title $Description -copyright 'Romanitho' -noConsole -noerror -Verbose -ErrorAction Stop
+          ps12exe -inputFile $Input -outputFile $Output -NoUpdateCheck -ErrorAction Stop
 
       - name: Create release
         uses: "ncipollo/release-action@v1.12.0"
