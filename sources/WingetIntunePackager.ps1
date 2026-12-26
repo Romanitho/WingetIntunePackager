@@ -864,7 +864,7 @@ function New-IntuneWinFile ($Folder, $SetupFile) {
     if (!(Test-Path $PrepTool)) {
         Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool/raw/master/IntuneWinAppUtil.exe" -OutFile $PrepTool
     }
-    #New-IntuneWin32AppPackage opens the tool in its own console window, where its progress bar crashes if the screen
+    #New-IntuneWin32AppPackage opens the tool in its own console window, where its progress bar can crash if the screen
     #buffer is small. The tool does not draw the progress bar if its output is redirected
     & $PrepTool -c $Folder -s $SetupFile -o $Folder -q | Out-Null
 }
