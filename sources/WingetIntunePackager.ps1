@@ -90,7 +90,7 @@ function Start-InstallGUI {
             <TextBlock x:Name="IconHintTextBlock" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" FontSize="10" Foreground="Gray" Margin="4"/>
             <Image x:Name="AppIcon" Height="90" Width="90" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Grid>
-        <Button x:Name="LoadConfigButton" Content="Load config" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,308,10,0"/>
+        <Button x:Name="LoadConfigButton" Content="Reload config" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,308,10,0"/>
         <Button x:Name="ConnectButton" Content="Connect" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,337,10,0"/>
         <TextBlock x:Name="ConnectionStatusTextBlock" HorizontalAlignment="Left" Margin="614,362,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Text="Not connected." Foreground="Red"/>
         <Label x:Name="IntuneClientID" Content="Intune Client ID:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,354,0,0"/>
@@ -247,7 +247,7 @@ function Start-InstallGUI {
             Show-AppIcon
         })
 
-    $LoadConfigButton.add_click({
+    $LoadConfigAction = {
         #Try to load configuration
         try {
             # $ScriptPath
@@ -257,7 +257,7 @@ function Start-InstallGUI {
             #     $ScriptPath = Split-Path -Parent -Path ([Environment]::GetCommandLineArgs()[0]) 
             #     if (!$ScriptPath){ $ScriptPath = "." } 
             # }
-            $config = Get-Content -Path .\config.env | ConvertFrom-StringData
+            $config = Get-Content -Path .\config.env -ErrorAction Stop | ConvertFrom-StringData
         }
         catch {
             Write-Verbose "Failed to read configuration file: $_."
@@ -265,7 +265,10 @@ function Start-InstallGUI {
         $IntuneTenantIDTextbox.Text = $config.tenant_id
         $IntuneClientIDTextbox.Text = $config.client_id
         $IntuneRedirectUriTextbox.Text = $config.redirect_uri
-    })
+    }
+    $LoadConfigButton.add_click({
+            & $LoadConfigAction
+        })
 
     $ConnectButtonAction = {
         Start-PopUp "Connecting..."
@@ -373,6 +376,9 @@ function Start-InstallGUI {
             $WingetIntunePackagerForm.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
             $WingetIntunePackagerForm.Close()
         })
+
+    # Load the configuration file at startup, if there is one
+    & $LoadConfigAction
 
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null

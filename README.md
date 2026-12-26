@@ -31,6 +31,8 @@ client_id=
 redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient
 ```
 
+The file is loaded automatically when the tool starts. If you change it while the tool is running, click **Reload config**.
+
 
 ## App icons
 When you click **Check**, the tool looks for an icon by package ID: first in the winget manifest, then in the [UniGetUI](https://github.com/Devolutions/UniGetUI) icon database. If there is no icon or it does not fit, you can:
