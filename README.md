@@ -14,6 +14,10 @@ This tool auto create Intune app package from Winget app repository using https:
 
 ## Prerequisites
 
+The tool runs on Windows only, in Windows PowerShell 5.1 or in PowerShell 7. macOS and Linux are not supported.
+
+To sign in from PowerShell 7, you need the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. Without it, the sign-in opens in your browser, and you have to use **http://localhost** as redirect URI, both in the app registration below and in the tool.
+
 Before using the tool, you must create an app registration in Entra:
 
 1. Open the **Microsoft Entra admin center**
