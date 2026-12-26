@@ -6,7 +6,18 @@ Package Winget App to Intune with Winget-Install
 https://github.com/Romanitho/Winget-Intune-Packager
 #>
 
-#Requires -PSEdition Desktop 
+#Requires -Version 5.1
+
+#Works in Windows PowerShell 5.1 and in PowerShell 7, but the GUI, winget and the Intune packaging tool only exist on Windows
+if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) {
+    Write-Host "Winget Intune Packager only runs on Windows. macOS and Linux are not supported." -ForegroundColor Red
+    exit 1
+}
+
+#Windows PowerShell inherits the module paths of PowerShell 7 when it is started from there, but cannot use its modules
+if ($PSVersionTable.PSEdition -eq "Desktop" -and $env:PSModulePath -match '\\PowerShell\\7|\\Microsoft\.PowerShell_') {
+    $env:PSModulePath = ($env:PSModulePath -split ';' | Where-Object { $_ -notmatch '\\PowerShell\\|\\Microsoft\.PowerShell_' }) -join ';'
+}
 
 ### APP INFO ###
 
@@ -21,9 +32,14 @@ $Script:IconDatabaseUrl = "https://raw.githubusercontent.com/Devolutions/UniGetU
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
 #Load assemblies
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, PresentationFramework, System.Web.Extensions, Microsoft.VisualBasic
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, PresentationFramework, Microsoft.VisualBasic
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+    Add-Type -AssemblyName System.Web.Extensions
+}
 #Set IntuneWin32App Required Version
 $IntuneWin32AppVers = "1.4.4"
+#Lets a new Windows PowerShell process find its own modules, even if it is started from PowerShell 7
+$ResetModulePath = "`$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine');"
 
 ### FUNCTIONS ###
 
@@ -221,7 +237,7 @@ function Start-InstallGUI {
 
     $IconSearchMenuItem.add_click({
             $Query = [uri]::EscapeDataString("$($AppInfo.PackageName) logo png")
-            [System.Diagnostics.Process]::Start("https://www.google.com/search?udm=2&q=$Query")
+            Open-Url "https://www.google.com/search?udm=2&q=$Query"
         })
 
     $GridIcon.add_DragOver({
@@ -308,11 +324,11 @@ function Start-InstallGUI {
         })
 
     $HelpWhitelistLabel.Add_PreviewMouseDown({
-            [System.Diagnostics.Process]::Start("https://github.com/Romanitho/Winget-AutoUpdate#configurations")
+            Open-Url "https://github.com/Romanitho/Winget-AutoUpdate#configurations"
         })
 
     $HelpTenantIDLabel.Add_PreviewMouseDown({
-            [System.Diagnostics.Process]::Start("https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/active-directory-how-to-find-tenant")
+            Open-Url "https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/active-directory-how-to-find-tenant"
         })
 
     $CreateButton.add_click({
@@ -366,7 +382,7 @@ function Start-InstallGUI {
         })
 
     $GithubLinkLabel.Add_PreviewMouseDown({
-            [System.Diagnostics.Process]::Start("https://github.com/Romanitho/WingetIntunePackager")
+            Open-Url "https://github.com/Romanitho/WingetIntunePackager"
         })
 
     $CloseButton.add_click({
@@ -377,6 +393,12 @@ function Start-InstallGUI {
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null
     $WingetIntunePackagerForm = $null
+}
+
+#Open a URL in the default browser
+function Open-Url ($Url) {
+
+    Start-Process -FilePath $Url
 }
 
 Function Start-PopUp ($Message) {
@@ -486,7 +508,7 @@ function Get-WingetAppList ($SearchApp) {
     }
 
     #Split winget output to lines
-    $lines = $AppResult.Split([Environment]::NewLine) | Where-Object { $_ }
+    $lines = $AppResult -split "\r?\n" | Where-Object { $_ }
 
     # Find the line that starts with "------"
     $fl = 0
@@ -537,7 +559,7 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
     }
 
     #Split winget output to lines
-    $lines = $AppResult.Split([Environment]::NewLine) | Where-Object { $_ }
+    $lines = $AppResult -split "\r?\n" | Where-Object { $_ }
 
     #Find the line that contains AppID (should be 1st line)
     $fl = 0
@@ -563,7 +585,7 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
     foreach ($Locale in @("en-US", (Get-UICulture).Name) | Select-Object -Unique) {
         try {
             $Manifest = Invoke-WebRequest -UseBasicParsing -Uri ($url -f $Locale)
-            $OtherInfo += ($Manifest.Content).Split([Environment]::NewLine) | Where-Object { $_ }
+            $OtherInfo += $Manifest.Content -split "\r?\n" | Where-Object { $_ }
         }
         catch {
             Write-Verbose "No $Locale manifest: $_"
@@ -644,10 +666,15 @@ function Get-IconDatabaseUrl ($AppID) {
     #Download the database only once per session
     if (!$Script:IconDatabase) {
         $Json = (Invoke-WebRequest -UseBasicParsing -Uri $IconDatabaseUrl -TimeoutSec 30).Content
-        #ConvertFrom-Json fails on this file because some keys only differ in case
-        $Serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-        $Serializer.MaxJsonLength = [int]::MaxValue
-        $Script:IconDatabase = $Serializer.DeserializeObject($Json)["icons_and_screenshots"]
+        #Some keys only differ in case, which ConvertFrom-Json only supports with -AsHashtable (PowerShell 7)
+        if ($PSVersionTable.PSEdition -eq "Core") {
+            $Script:IconDatabase = ($Json | ConvertFrom-Json -AsHashtable)["icons_and_screenshots"]
+        }
+        else {
+            $Serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+            $Serializer.MaxJsonLength = [int]::MaxValue
+            $Script:IconDatabase = $Serializer.DeserializeObject($Json)["icons_and_screenshots"]
+        }
     }
 
     #Generic entries use the ID without publisher, in lower case and with dashes
@@ -722,8 +749,10 @@ function Get-ImageFromUrl ($Url, $Sha256) {
     try {
         $Response = Invoke-WebRequest @Request
     }
-    catch [System.Net.WebException] {
-        if ($_.Exception.Status -ne "Timeout") {
+    catch {
+        #Windows PowerShell throws a WebException, PowerShell 7 a TaskCanceledException or TimeoutException
+        $IsTimeout = $_.Exception.Status -eq "Timeout" -or $_.Exception -is [System.OperationCanceledException] -or $_.Exception -is [System.TimeoutException] -or $_.Exception.InnerException -is [System.TimeoutException]
+        if (!$IsTimeout) {
             throw
         }
         #Some image hosts are slow at times, so try once more
@@ -886,7 +915,16 @@ function Invoke-IntunePackage () {
         $Win32AppArgs.Icon = $Icon
     }
 
-    Add-IntuneWin32App @Win32AppArgs -WarningVariable warning -WarningAction SilentlyContinue
+    #The module sends the token expiry date as HTTP header. In PowerShell 7, some cultures (e.g. en-US) format it with
+    #non-ASCII characters, which makes every request fail
+    $Culture = [cultureinfo]::CurrentCulture
+    try {
+        [cultureinfo]::CurrentCulture = [cultureinfo]::InvariantCulture
+        Add-IntuneWin32App @Win32AppArgs -WarningVariable warning -WarningAction SilentlyContinue
+    }
+    finally {
+        [cultureinfo]::CurrentCulture = $Culture
+    }
     $warning | ForEach-Object {
         Write-Warning $_
     }
@@ -942,7 +980,7 @@ function Get-WIPLatestVersion {
 
         $GithubButton.add_click({
                 $UpdateWindow.Topmost = $false
-                [System.Diagnostics.Process]::Start("https://github.com/Romanitho/WingetIntunePackager/releases")
+                Open-Url "https://github.com/Romanitho/WingetIntunePackager/releases"
             })
 
         $DownloadButton.add_click({
@@ -986,9 +1024,10 @@ Start-PopUp "Starting..."
 $IntuneWin32App = Get-Module "IntuneWin32App" -ListAvailable | Where-Object { $PSItem.Version -eq $IntuneWin32AppVers }
 if (!$IntuneWin32App) {
     $NuGet = Get-PackageProvider -name "nuget" -ListAvailable -ErrorAction SilentlyContinue
-    if (!$NuGet) {
+    #The modules are installed by Windows PowerShell, so the NuGet provider of PowerShell 7 does not count
+    if (!$NuGet -or $PSVersionTable.PSEdition -eq "Core") {
         Start-PopUp "Installing NuGet... (Admin rights needed)"
-        $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""Install-PackageProvider -Name nuget -Force""" -Wait -PassThru
+        $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-PackageProvider -Name nuget -Force""" -Wait -PassThru
         if ($SP.ExitCode -ne "0") {
             $PopUpLabel.Foreground = "red"
             Start-PopUp "NuGet is not installed. Closing..."
@@ -998,7 +1037,7 @@ if (!$IntuneWin32App) {
         }
     }
     Start-PopUp "Installing IntuneWin32App... (Admin rights needed)"
-    $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""Install-Module -Name IntuneWin32App -RequiredVersion $($IntuneWin32AppVers) -Force""" -Wait -PassThru
+    $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-Module -Name IntuneWin32App -RequiredVersion $($IntuneWin32AppVers) -Force""" -Wait -PassThru
     if ($SP.ExitCode -ne "0") {
         $PopUpLabel.Foreground = "red"
         Start-PopUp "IntuneWin32App PS Module is not installed. Closing..."
@@ -1033,4 +1072,4 @@ Get-WingetCmd
 Start-InstallGUI
 
 #Remove temp items
-Start-Process powershell -ArgumentList "-WindowStyle Hidden -Command & {Sleep 3; Remove-Item $Location -Recurse -Force -Confirm:0}"
+Start-Process powershell -ArgumentList "-WindowStyle Hidden -Command & {$ResetModulePath Sleep 3; Remove-Item $Location -Recurse -Force -Confirm:0}"
