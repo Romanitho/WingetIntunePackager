@@ -30,3 +30,12 @@ tenant_id=
 client_id=
 redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient
 ```
+
+
+## App icons
+When you click **Check**, the tool looks for an icon by package ID: first in the winget manifest, then in the [UniGetUI](https://github.com/Devolutions/UniGetUI) icon database. If there is no icon or it does not fit, you can:
+
+- drop an image file, an image or an image URL on the preview
+- click **Select Icon...** to load an icon from a file, a URL or the clipboard, or to search for one in the browser
+
+PNG, JPG and ICO images are supported. Every icon is converted to a square PNG with up to 256x256 pixels before it is uploaded to Intune.
