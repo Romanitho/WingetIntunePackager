@@ -16,10 +16,12 @@ $Script:WingetIntunePackager = "1.2.3"
 $Script:WIGithubLink = "https://github.com/Romanitho/Winget-Install/archive/refs/tags/v1.11.3.zip"
 #Winget Intune Packager Icon Base64
 $Script:IconBase64 = [Convert]::FromBase64String("AAABAAEAEBAAAAAAAABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAQAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAUKEUwPHjCLECAzkRAgM5EQIDORECAzkRAgM5EQIDORECAzkRAgM5EPHjCOBQoRXwAAABQAAAAAAAAAABUoPpAyYZv9NWaj/zVmpP81ZqT/NWak/zVmpP81ZqT/NWak/zVmpP81ZqT/NWaj/zJgmv0TJDmtAAAAFAkQGC01ZZ/9MGWh/yFfl/8oY5z/IV+X/y5loP81aKT/W4S1/8XKz/+5vcL/ub3C/7m9wv99lLH/KU56/QYKD1wgOVZcOGyn/zFpov8eX5X/Lmeg/x5flf8vaKH/OGyn/2GKuf+2trb/n5+f/5+fn/+Tk5P/Z3uS/ypTf/8QHi2LJURjXzpxqv85cKn/Kmie/zlxqv8raJ//OHCo/zpxqv9Tg7X/obbM/5uxxv+QobP/d4eX/1Z0kv8sVoL/EiEwjCdHZl88daz/PHWs/zx1rP88daz/PHWs/zx1rP88daz/PHWs/zx1rP82apv/LlqE/y5ZhP8uWYT/LlmE/xMjMosrTGpfPnqv/z56r/8+eq//Pnqv/z56r/8+eq//Pnqv/z56r/84bp7/L12G/y9dhv8vXYb/L12G/y9dhv8VJTSKL1FtX0B/sv9Af7L/QH+y/0B/sv9Af7L/QH+y/0B/sv86cqD/MWGI/zFhiP8xYYj/MWGI/zFhiP8xYYj/Fyc1iTNWcF9DhLX/Q4S1/0OEtf9DhLX/Q4S1/0OEtf88dqL/M2SK/zNkiv8zZIr/M2SK/zNkiv8zZIr/M2SK/xkqN4g4WnJfRYi3/0WIt/9FiLf/RYi3/0WIt/9Girj/U5i3/1edu/83a4//NWiM/zVojP81aIz/NWiM/zdulP8fNUSHPF91X0eNuv9Hjbr/R426/0eNuv9Hjbr/SI67/1igvv9cpsP/OW+R/zZsjv82bI7/NmyO/zlylv9Girb/IzpIhUBjd19Jkb3/SZG9/0mRvf9Jkb3/SZG9/0uTvf9Yob7/XafD/zpyk/84b5D/OG+Q/zt1mP9Ij7n/SZG9/yU8SoRHaHpbS5a//0uWv/9Llr//S5a//0uWv/9Nl8D/WaO//12oxP88dpX/OXOS/z15mv9Kk7v/S5a//0uWv/8oPUl9QFRfIVuixvtOm8L/TpvC/06bwv9Om8L/T5zC/1mkwP9eqcX/PXmX/z58nP9Ml77/TpvC/06bwv9ZoMT8ExkdPwAAAAB4obZsY6jK+0+dw/9OnMP/TpzD/1Cdw/9apMD/XqnF/0GBn/9Nmb//TpzD/0+dw/9hpcf8OlFchQAAAAIAAAAAAAAAAEpdZyFhfIlbYXyKX2F8il9ifYpfZX+JX2eBil9he4hfYnyKX2J8il9bc39cHiYqKQAAAAAAAAAAgAEAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAwAMAAA==")
+#UniGetUI icon database (maps package IDs to icon URLs)
+$Script:IconDatabaseUrl = "https://raw.githubusercontent.com/Devolutions/UniGetUI/main/WebBasedData/screenshot-database-v2.json"
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
 #Load assemblies
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, PresentationFramework
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, PresentationFramework, System.Web.Extensions, Microsoft.VisualBasic
 #Set IntuneWin32App Required Version
 $IntuneWin32AppVers = "1.4.4"
 
@@ -48,8 +50,18 @@ function Start-InstallGUI {
         <Button x:Name="SearchButton" Content="Search" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,36,10,0"/>
         <Label x:Name="SubmitLabel" Content="Select the matching Winget AppID (--id):" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,70,0,0"/>
         <Button x:Name="CheckButton" Content="Check" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,96,10,0"/>
-        <Button x:Name="IconButton" Content="Select Icon" HorizontalAlignment="Right" Width="90" Height="24" Margin="0,250,10,0" VerticalAlignment="Top"/>
-        <Button x:Name="ClearButton" Content="Clear Icon" HorizontalAlignment="Right" Width="90" Height="24" Margin="0,279,10,0" VerticalAlignment="Top"/>
+        <Button x:Name="IconButton" Content="Select Icon..." HorizontalAlignment="Right" Width="90" Height="24" Margin="0,250,10,0" VerticalAlignment="Top" IsEnabled="False">
+            <Button.ContextMenu>
+                <ContextMenu>
+                    <MenuItem x:Name="IconFromFileMenuItem" Header="From file..."/>
+                    <MenuItem x:Name="IconFromUrlMenuItem" Header="From URL..."/>
+                    <MenuItem x:Name="IconFromClipboardMenuItem" Header="From clipboard"/>
+                    <Separator/>
+                    <MenuItem x:Name="IconSearchMenuItem" Header="Search in browser"/>
+                </ContextMenu>
+            </Button.ContextMenu>
+        </Button>
+        <Button x:Name="ClearButton" Content="Clear Icon" HorizontalAlignment="Right" Width="90" Height="24" Margin="0,279,10,0" VerticalAlignment="Top" IsEnabled="False"/>
         <Button x:Name="InstalledAppButton" Content="List installed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="90" Height="24" Margin="0,0,10,10"/>
         <ComboBox x:Name="IDComboBox" HorizontalAlignment="Left" Margin="10,96,0,0" VerticalAlignment="Top" Width="340" Height="24" IsEditable="True"/>
         <Button x:Name="CloseButton" Content="Close" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,10" Width="90" Height="24"/>
@@ -74,7 +86,8 @@ function Start-InstallGUI {
                 <Run Text="Help?"/>
             </Hyperlink>
         </Label>
-        <Grid x:Name="GridIcon" VerticalAlignment="Top" HorizontalAlignment="Right" Width="90" Height="90" Margin="0,152,10,0" Background="White">
+        <Grid x:Name="GridIcon" VerticalAlignment="Top" HorizontalAlignment="Right" Width="90" Height="90" Margin="0,152,10,0" Background="White" AllowDrop="True">
+            <TextBlock x:Name="IconHintTextBlock" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" FontSize="10" Foreground="Gray" Margin="4"/>
             <Image x:Name="AppIcon" Height="90" Width="90" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Grid>
         <Button x:Name="LoadConfigButton" Content="Load config" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,308,10,0"/>
@@ -106,7 +119,7 @@ function Start-InstallGUI {
     }
     #Icon Dialog box
     $OpenIconDialog = New-Object System.Windows.Forms.OpenFileDialog
-    $OpenIconDialog.Filter = "Image Files (*.jpg,*.jpeg,*.png)|*.jpg;*.jpeg;*.png"
+    $OpenIconDialog.Filter = "Image Files (*.png,*.jpg,*.jpeg,*.ico)|*.png;*.jpg;*.jpeg;*.ico"
 
 
     ### FORM ACTIONS ###
@@ -117,7 +130,7 @@ function Start-InstallGUI {
             Start-PopUp "Searching..."
             $IDComboBox.Foreground = "Black"
             $IDComboBox.Tag = $null
-            $AppIcon.Source = $null
+            Reset-IconPreview
             $IntuneDescriptionTextBox.Text = $null
             $List = Get-WingetAppList $SearchTextBox.Text
             foreach ($L in $List) {
@@ -151,7 +164,9 @@ function Start-InstallGUI {
                 $IDComboBox.Foreground = "Green"
                 $IDComboBox.Tag = "Ok"
                 $VersionTextBox.Foreground = "Green"
-                $AppIcon.Source = $AppInfo.Icon
+                $IconButton.IsEnabled = $true
+                $ClearButton.IsEnabled = $true
+                Show-AppIcon $AppInfo.IconMessage
                 if ($ConnectionStatusTextBlock.Tag -eq "Ok") {
                     $CreateButton.IsEnabled = $true
                 }
@@ -160,6 +175,7 @@ function Start-InstallGUI {
                 $IDComboBox.Foreground = "Red"
                 $IDComboBox.Tag = $null
                 $VersionTextBox.Foreground = "Red"
+                Reset-IconPreview
                 $CreateButton.IsEnabled = $false
             }
             Close-PopUp
@@ -180,14 +196,55 @@ function Start-InstallGUI {
         })
 
     $IconButton.add_click({
+            $IconButton.ContextMenu.PlacementTarget = $IconButton
+            $IconButton.ContextMenu.Placement = "Bottom"
+            $IconButton.ContextMenu.IsOpen = $true
+        })
+
+    $IconFromFileMenuItem.add_click({
             $response = $OpenIconDialog.ShowDialog() # $response can return OK or Cancel
             if ( $response -eq 'OK' ) {
-                $AppIcon.Source = $AppInfo.Icon = $OpenIconDialog.FileName
+                Set-AppIcon { Get-ImageFromFile $OpenIconDialog.FileName }
             }
         })
 
+    $IconFromUrlMenuItem.add_click({
+            $IconUrl = [Microsoft.VisualBasic.Interaction]::InputBox("Image URL (PNG, JPG or ICO):", "Load icon from URL")
+            if (-not [string]::IsNullOrWhiteSpace($IconUrl)) {
+                Set-AppIcon { Get-ImageFromUrl $IconUrl }
+            }
+        })
+
+    $IconFromClipboardMenuItem.add_click({
+            Set-AppIcon { Get-ImageFromDataObject ([System.Windows.Clipboard]::GetDataObject()) }
+        })
+
+    $IconSearchMenuItem.add_click({
+            $Query = [uri]::EscapeDataString("$($AppInfo.PackageName) logo png")
+            [System.Diagnostics.Process]::Start("https://www.google.com/search?udm=2&q=$Query")
+        })
+
+    $GridIcon.add_DragOver({
+            if ($IconButton.IsEnabled) {
+                $_.Effects = "Copy"
+            }
+            else {
+                $_.Effects = "None"
+            }
+            $_.Handled = $true
+        })
+
+    $GridIcon.add_Drop({
+            if ($IconButton.IsEnabled) {
+                $DroppedData = $_.Data
+                Set-AppIcon { Get-ImageFromDataObject $DroppedData }
+            }
+            $_.Handled = $true
+        })
+
     $ClearButton.add_click({
-            $AppIcon.Source = $AppInfo.Icon = $null
+            $AppInfo.Icon = $null
+            Show-AppIcon
         })
 
     $LoadConfigButton.add_click({
@@ -299,7 +356,7 @@ function Start-InstallGUI {
                 $AllowUninstallCheckbox.IsChecked = $false
                 $InstallUserContextCheckbox.IsChecked = $false
                 $CreateButton.IsEnabled = $false
-                $AppIcon.Source = $null
+                Reset-IconPreview
                 Close-PopUp
             }
 
@@ -501,13 +558,17 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
     $AppUrl = ($AppInfo.ID).Replace(".", "/")
     $AppFirstChar = $AppID.Substring(0, 1).ToLower()
     $url = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/$($AppFirstChar)/$($AppUrl)/$($AppVersion)/$($AppInfo.ID).locale.{0}.yaml"
-    try {
-        $LocalUrl = Invoke-WebRequest -UseBasicParsing -Uri ($url -f (Get-UICulture).name)
+    #Localized manifests can be incomplete, so read en-US first and let the localized values override it
+    $OtherInfo = @()
+    foreach ($Locale in @("en-US", (Get-UICulture).Name) | Select-Object -Unique) {
+        try {
+            $Manifest = Invoke-WebRequest -UseBasicParsing -Uri ($url -f $Locale)
+            $OtherInfo += ($Manifest.Content).Split([Environment]::NewLine) | Where-Object { $_ }
+        }
+        catch {
+            Write-Verbose "No $Locale manifest: $_"
+        }
     }
-    catch {
-        $LocalUrl = Invoke-WebRequest -UseBasicParsing -Uri ($url -f "en-US")
-    }
-    $OtherInfo = ($LocalUrl.Content).Split([Environment]::NewLine) | Where-Object { $_ }
 
     #Get App info from manifest
     for ($i = 0; $i -lt $OtherInfo.Count; $i++) {
@@ -538,21 +599,233 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
         }
     }
 
-    #Get Google Image app icon
-    $SearchImageUrl = "https://www.google.com/search?tbm=isch&q=$($AppInfo.PackageName.replace('.','+'))+logo"
-    $images = (Invoke-WebRequest -Uri $SearchImageUrl -UseBasicParsing).Images
-    if ($images.Count -gt 1) {
-        $IconUrl = ($images | Select-Object -ExpandProperty src)[1]
+    if (!$AppInfo.PackageName) {
+        $AppInfo.PackageName = $AppInfo.ID
     }
-    if (-not [string]::IsNullOrEmpty($IconUrl)) {
-        $AppInfo.Icon = "$Location\$($AppInfo.ID).jpg"
+
+    #Get app icon
+    Find-AppIcon @(Get-ManifestIcon $OtherInfo)
+}
+
+### ICON FUNCTIONS ###
+
+#Read the optional "Icons" list of a winget locale manifest, best icon first
+function Get-ManifestIcon ($ManifestLines) {
+
+    $Icons = @()
+    $InIcons = $false
+    foreach ($Line in $ManifestLines) {
+        if ($Line -match '^Icons:\s*$') {
+            $InIcons = $true
+        }
+        elseif ($InIcons -and $Line -match '^\s*(-\s+)?(Icon\w+):\s*(.+?)\s*$') {
+            if ($Matches[1]) {
+                $Icons += @{}
+            }
+            if ($Icons) {
+                $Icons[-1][$Matches[2]] = $Matches[3].Trim("'", '"')
+            }
+        }
+        elseif ($Line -match '^[^\s#-]') {
+            $InIcons = $false
+        }
+    }
+
+    #Prefer icons that are not made for a special theme, then the highest resolution
+    $Icons | Where-Object { $_.IconUrl } | Sort-Object -Property @(
+        @{ Expression = { [string]::IsNullOrEmpty($_.IconTheme) -or $_.IconTheme -eq "default" }; Descending = $true }
+        @{ Expression = { if ($_.IconResolution -match '^(\d+)x') { [int]$Matches[1] } else { 0 } }; Descending = $true }
+    )
+}
+
+#Get the icon URL of a package from the UniGetUI icon database
+function Get-IconDatabaseUrl ($AppID) {
+
+    #Download the database only once per session
+    if (!$Script:IconDatabase) {
+        $Json = (Invoke-WebRequest -UseBasicParsing -Uri $IconDatabaseUrl -TimeoutSec 30).Content
+        #ConvertFrom-Json fails on this file because some keys only differ in case
+        $Serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+        $Serializer.MaxJsonLength = [int]::MaxValue
+        $Script:IconDatabase = $Serializer.DeserializeObject($Json)["icons_and_screenshots"]
+    }
+
+    #Generic entries use the ID without publisher, in lower case and with dashes
+    $GenericID = ($AppID -replace '^[^.]+\.', '').ToLowerInvariant() -replace '[._ ]', '-'
+    foreach ($Key in "Winget.$AppID", $AppID, $GenericID) {
+        if ($IconDatabase.ContainsKey($Key) -and $IconDatabase[$Key]["icon"]) {
+            #Wikimedia only serves thumbnails in fixed sizes, but the database also uses others
+            return $IconDatabase[$Key]["icon"] -replace '^(https://upload\.wikimedia\.org/.+/thumb/.+/[^/]*?)\d+px-([^/]+)$', '${1}330px-$2'
+        }
+    }
+}
+
+#Try all icon sources and store the first usable icon in $AppInfo
+function Find-AppIcon ($ManifestIcons) {
+
+    $AppInfo.IconMessage = "No icon found. Drop an image here."
+
+    foreach ($ManifestIcon in $ManifestIcons) {
         try {
-            Invoke-WebRequest -Uri $IconUrl -OutFile $AppInfo.Icon -UseBasicParsing
+            $AppInfo.Icon = Save-AppIcon (Get-ImageFromUrl $ManifestIcon.IconUrl $ManifestIcon.IconSha256)
+            return
         }
         catch {
-            $AppInfo.Icon = $null
+            $AppInfo.IconMessage = "Icon could not be loaded. Drop an image here."
         }
     }
+
+    try {
+        $IconUrl = Get-IconDatabaseUrl $AppInfo.ID
+        if ($IconUrl) {
+            $AppInfo.Icon = Save-AppIcon (Get-ImageFromUrl $IconUrl)
+        }
+    }
+    catch {
+        $AppInfo.IconMessage = "Icon could not be loaded. Drop an image here."
+    }
+}
+
+#Decode image data (PNG, JPG, ICO...) and return its largest frame
+function ConvertTo-Image ([byte[]]$Bytes) {
+
+    $Stream = New-Object System.IO.MemoryStream (, $Bytes)
+    try {
+        $Decoder = [System.Windows.Media.Imaging.BitmapDecoder]::Create($Stream, "PreservePixelFormat", "OnLoad")
+        $Decoder.Frames | Sort-Object -Property PixelWidth, { $_.Format.BitsPerPixel } -Descending | Select-Object -First 1
+    }
+    catch {
+        throw "This is not a supported image. Please use a PNG, JPG or ICO file."
+    }
+    finally {
+        $Stream.Dispose()
+    }
+}
+
+function Get-ImageFromFile ($Path) {
+
+    ConvertTo-Image ([System.IO.File]::ReadAllBytes($Path))
+}
+
+function Get-ImageFromUrl ($Url, $Sha256) {
+
+    $Uri = $null
+    if (![uri]::TryCreate("$Url".Trim(), "Absolute", [ref]$Uri) -or $Uri.Scheme -notin "http", "https") {
+        throw "Please enter a valid http or https URL."
+    }
+    $Request = @{
+        Uri             = $Uri
+        UseBasicParsing = $true
+        TimeoutSec      = 15
+        UserAgent       = "WingetIntunePackager/$WingetIntunePackager (https://github.com/Romanitho/WingetIntunePackager)"
+    }
+    try {
+        $Response = Invoke-WebRequest @Request
+    }
+    catch [System.Net.WebException] {
+        if ($_.Exception.Status -ne "Timeout") {
+            throw
+        }
+        #Some image hosts are slow at times, so try once more
+        $Response = Invoke-WebRequest @Request
+    }
+    $Bytes = $Response.RawContentStream.ToArray()
+    if ($Sha256) {
+        $Hash = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)) -replace '-', ''
+        if ($Hash -ne $Sha256) {
+            throw "The icon does not match the hash in the winget manifest."
+        }
+    }
+    ConvertTo-Image $Bytes
+}
+
+#Get an image from the clipboard or from a drag and drop operation
+function Get-ImageFromDataObject ($Data) {
+
+    if ($Data.GetDataPresent("FileDrop")) {
+        return Get-ImageFromFile @($Data.GetData("FileDrop"))[0]
+    }
+    #Browsers provide a PNG stream, which keeps the transparency
+    if ($Data.GetDataPresent("PNG")) {
+        $PngStream = $Data.GetData("PNG")
+        if ($PngStream -is [System.IO.MemoryStream]) {
+            return ConvertTo-Image $PngStream.ToArray()
+        }
+    }
+    if ($Data.GetDataPresent([System.Windows.DataFormats]::Bitmap)) {
+        #The alpha channel of plain clipboard bitmaps is not reliable, so drop it
+        $Bitmap = $Data.GetData([System.Windows.DataFormats]::Bitmap)
+        return New-Object System.Windows.Media.Imaging.FormatConvertedBitmap $Bitmap, ([System.Windows.Media.PixelFormats]::Bgr32), $null, 0
+    }
+    if ($Data.GetDataPresent("UnicodeText")) {
+        return Get-ImageFromUrl $Data.GetData("UnicodeText")
+    }
+    throw "No image or image URL found."
+}
+
+#Save an image as square PNG (max. 256x256, never enlarged) and return the file path
+function Save-AppIcon ($Image) {
+
+    $Width = $Image.PixelWidth
+    $Height = $Image.PixelHeight
+    $Size = [Math]::Min(256, [Math]::Max($Width, $Height))
+    $Scale = $Size / [Math]::Max($Width, $Height)
+    $Rect = New-Object System.Windows.Rect (($Size - $Width * $Scale) / 2), (($Size - $Height * $Scale) / 2), ($Width * $Scale), ($Height * $Scale)
+
+    #Draw the image centered on a transparent square
+    $Visual = New-Object System.Windows.Media.DrawingVisual
+    [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($Visual, "HighQuality")
+    $Context = $Visual.RenderOpen()
+    $Context.DrawImage($Image, $Rect)
+    $Context.Close()
+    $Bitmap = New-Object System.Windows.Media.Imaging.RenderTargetBitmap $Size, $Size, 96, 96, ([System.Windows.Media.PixelFormats]::Pbgra32)
+    $Bitmap.Render($Visual)
+
+    $Encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+    $Encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($Bitmap))
+    $IconFile = "$Location\AppIcon.png"
+    $FileStream = [System.IO.File]::Create($IconFile)
+    try {
+        $Encoder.Save($FileStream)
+    }
+    finally {
+        $FileStream.Dispose()
+    }
+    return $IconFile
+}
+
+#Use the image returned by the script block as app icon. Keeps the current icon on error
+function Set-AppIcon ([scriptblock]$GetImage) {
+
+    try {
+        $AppInfo.Icon = Save-AppIcon (& $GetImage)
+        Show-AppIcon
+    }
+    catch {
+        [System.Windows.MessageBox]::Show($WingetIntunePackagerForm, "The icon could not be loaded.`n`n$($_.Exception.Message)", "Winget Intune Packager", "OK", "Warning") | Out-Null
+    }
+}
+
+#Show the current app icon, or a hint if there is none
+function Show-AppIcon ($Hint = "Drop an image here.") {
+
+    if ($AppInfo.Icon) {
+        #Load from memory so that the file is not locked
+        $AppIcon.Source = ConvertTo-Image ([System.IO.File]::ReadAllBytes($AppInfo.Icon))
+        $IconHintTextBlock.Text = ""
+    }
+    else {
+        $AppIcon.Source = $null
+        $IconHintTextBlock.Text = $Hint
+    }
+}
+
+function Reset-IconPreview {
+
+    $AppIcon.Source = $null
+    $IconHintTextBlock.Text = ""
+    $IconButton.IsEnabled = $false
+    $ClearButton.IsEnabled = $false
 }
 
 function Invoke-IntunePackage () {
