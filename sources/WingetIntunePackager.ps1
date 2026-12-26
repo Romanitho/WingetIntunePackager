@@ -857,6 +857,18 @@ function Reset-IconPreview {
     $ClearButton.IsEnabled = $false
 }
 
+#Create the .intunewin file with the Microsoft Win32 Content Prep Tool
+function New-IntuneWinFile ($Folder, $SetupFile) {
+
+    $PrepTool = "$env:TEMP\IntuneWinAppUtil.exe"
+    if (!(Test-Path $PrepTool)) {
+        Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool/raw/master/IntuneWinAppUtil.exe" -OutFile $PrepTool
+    }
+    #New-IntuneWin32AppPackage opens the tool in its own console window, where its progress bar crashes if the screen
+    #buffer is small. The tool does not draw the progress bar if its output is redirected
+    & $PrepTool -c $Folder -s $SetupFile -o $Folder -q | Out-Null
+}
+
 function Invoke-IntunePackage () {
     [CmdletBinding()]
     param (
@@ -874,11 +886,11 @@ function Invoke-IntunePackage () {
     $DetectionScriptContent | Set-Content -Path "$DetectionScriptPath\$DetectionScriptFile" -Force
     $IntuneWinFile = "$DetectionScriptPath\winget-install.intunewin"
     if (!(Test-Path $IntuneWinFile)) {
-        $Win32AppPackage = New-IntuneWin32AppPackage -SourceFolder $DetectionScriptPath -SetupFile "winget-install.ps1" -OutputFolder $DetectionScriptPath
-        $Win32AppPackagePath = $Win32AppPackage.Path
-    }
-    else {
-        $Win32AppPackagePath = $IntuneWinFile
+        New-IntuneWinFile $DetectionScriptPath "winget-install.ps1"
+        if (!(Test-Path $IntuneWinFile)) {
+            Write-Warning "The .intunewin package could not be created."
+            return
+        }
     }
 
     # Create requirement rule for all platforms and Windows 10 2004
@@ -895,7 +907,7 @@ function Invoke-IntunePackage () {
 
     # Add parameters to table for the Win32 app
     $Win32AppArgs.DisplayName = $AppInfo.PackageName
-    $Win32AppArgs.FilePath = $Win32AppPackagePath
+    $Win32AppArgs.FilePath = $IntuneWinFile
     $Win32AppArgs.RestartBehavior = "suppress"
     $Win32AppArgs.DetectionRule = $DetectionRule
     $Win32AppArgs.RequirementRule = $RequirementRule
@@ -915,7 +927,7 @@ function Invoke-IntunePackage () {
         $Win32AppArgs.Icon = $Icon
     }
 
-    #The module sends the token expiry date as HTTP header. In PowerShell 7, some cultures (e.g. en-US) format it with
+    #The module sends the token expiry date as HTTP header. In PowerShell 7, some cultures (e.g. ko-KR) format it with
     #non-ASCII characters, which makes every request fail
     $Culture = [cultureinfo]::CurrentCulture
     try {
