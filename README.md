@@ -24,7 +24,7 @@ Before using the tool, you must create an app registration in Entra:
 On the **Overview** page, you will find the necessary information for the configuration file (see below).
 
 ## Configuration file
-You can place an configuration file with the name config.env in the same folder as the executable. The configuration file should be in the following format:
+You can place an configuration file with the name config.env in the same folder as the executable. It is loaded automatically when the tool starts. If you change it while the tool is running, click **Reload config**. The configuration file should be in the following format:
 ```
 tenant_id=
 client_id=
