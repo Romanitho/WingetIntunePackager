@@ -263,27 +263,27 @@ function Start-InstallGUI {
             Show-AppIcon
         })
 
+    #Fill in the connection settings from config.env. Returns an error message, or nothing on success
     $LoadConfigAction = {
-        #Try to load configuration
+        $ConfigFile = Join-Path (Get-Location).ProviderPath "config.env"
+        if (!(Test-Path -LiteralPath $ConfigFile)) {
+            return "The configuration file was not found:`n$ConfigFile"
+        }
         try {
-            # $ScriptPath
-            # if ($MyInvocation.MyCommand.CommandType -eq "ExternalScript"){
-            #     $ScriptPath = Split-Path -Parent -Path $MyInvocation.MyCommand.Definition }
-            # else { 
-            #     $ScriptPath = Split-Path -Parent -Path ([Environment]::GetCommandLineArgs()[0]) 
-            #     if (!$ScriptPath){ $ScriptPath = "." } 
-            # }
-            $config = Get-Content -Path .\config.env -ErrorAction Stop | ConvertFrom-StringData
+            $config = Get-Content -LiteralPath $ConfigFile -Raw -ErrorAction Stop | ConvertFrom-StringData -ErrorAction Stop
         }
         catch {
-            Write-Verbose "Failed to read configuration file: $_."
+            return "The configuration file could not be read:`n$ConfigFile`n`n$($_.Exception.Message)"
         }
         $IntuneTenantIDTextbox.Text = $config.tenant_id
         $IntuneClientIDTextbox.Text = $config.client_id
         $IntuneRedirectUriTextbox.Text = $config.redirect_uri
     }
     $LoadConfigButton.add_click({
-            & $LoadConfigAction
+            $ConfigError = & $LoadConfigAction
+            if ($ConfigError) {
+                [System.Windows.MessageBox]::Show($WingetIntunePackagerForm, $ConfigError, "Winget Intune Packager", "OK", "Warning") | Out-Null
+            }
         })
 
     $ConnectButtonAction = {
@@ -393,8 +393,8 @@ function Start-InstallGUI {
             $WingetIntunePackagerForm.Close()
         })
 
-    # Load the configuration file at startup, if there is one
-    & $LoadConfigAction
+    # Load the configuration file at startup. It is optional, so do not show a message if this fails
+    $null = & $LoadConfigAction
 
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null
