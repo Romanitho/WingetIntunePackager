@@ -61,7 +61,7 @@ function Start-InstallGUI {
     [xml]$XAML = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Winget Intune Packager" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#FFF0F0F0" FontSize="13" FocusManager.FocusedElement="{Binding ElementName=SearchBox}">
+    Title="Winget Intune Packager" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#FFF0F0F0" FontSize="13">
     <Window.Resources>
         <Style x:Key="Primary" TargetType="Button">
             <Setter Property="Foreground" Value="White"/>
@@ -126,7 +126,7 @@ function Start-InstallGUI {
             <Setter Property="Margin" Value="0,0,0,4"/>
         </Style>
     </Window.Resources>
-    <DockPanel Width="820" Height="608">
+    <DockPanel Width="820" Height="640">
         <Border DockPanel.Dock="Top" Height="44" BorderBrush="#FFD0D0D0" BorderThickness="0,0,0,1" Padding="16,0,24,0">
             <DockPanel>
                 <Button Name="AccountButton" DockPanel.Dock="Right" Height="28" Padding="12,0" Background="White" VerticalAlignment="Center" AutomationProperties.Name="Account and connection settings">
@@ -166,12 +166,21 @@ function Start-InstallGUI {
         </Border>
         <Border DockPanel.Dock="Left" Width="168" Background="#FFE3E7EB" Padding="0,20">
             <StackPanel>
+                <Label Name="SignInStep" Style="{StaticResource Step}"/>
                 <Label Name="SelectStep" Style="{StaticResource Step}"/>
                 <Label Name="DetailsStep" Style="{StaticResource Step}"/>
                 <Label Name="CreateStep" Style="{StaticResource Step}"/>
             </StackPanel>
         </Border>
         <Grid Margin="24,20">
+
+            <StackPanel Name="SignInPage">
+                <TextBlock Text="Sign in to Intune" Style="{StaticResource PageTitle}"/>
+                <Border Name="SignInMessage" Style="{StaticResource Message}">
+                    <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
+                </Border>
+                <TextBlock Name="SignInText" Style="{StaticResource Hint}"/>
+            </StackPanel>
 
             <DockPanel Name="SelectPage">
                 <TextBlock DockPanel.Dock="Top" Text="Select an app" Style="{StaticResource PageTitle}"/>
@@ -273,6 +282,17 @@ function Start-InstallGUI {
                         <TextBox Name="PrivacyUrlBox" AutomationProperties.Name="Privacy URL" Style="{StaticResource Input}"/>
                     </StackPanel>
                 </Grid>
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Developer"/>
+                        <TextBox Name="DeveloperBox" AutomationProperties.Name="Developer" Style="{StaticResource Input}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Owner"/>
+                        <TextBox Name="OwnerBox" AutomationProperties.Name="Owner" Style="{StaticResource Input}"/>
+                    </StackPanel>
+                </Grid>
                 <Border Height="1" Background="#FFD0D0D0" Margin="0,14,0,10"/>
                 <TextBlock Text="Installation" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Grid>
@@ -309,6 +329,8 @@ function Start-InstallGUI {
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Text="Publisher" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Developer" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Owner" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Winget ID" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Version" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Arguments" Style="{StaticResource Caption}"/>
@@ -317,6 +339,8 @@ function Start-InstallGUI {
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Name="ReviewPublisher" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewDeveloper" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewOwner" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewId" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewVersion" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewArguments" Style="{StaticResource Value}"/>
@@ -386,7 +410,7 @@ function Start-InstallGUI {
     $OpenIconDialog.Filter = "Image Files (*.png,*.jpg,*.jpeg,*.ico)|*.png;*.jpg;*.jpeg;*.ico"
 
     #Page: visible page. Loaded: details as they were loaded, to recognize changes by the user
-    $Script:Wizard = @{ Page = ""; Loaded = @{}; FillingVersions = $false; LoadingVersion = $false; CreatedAppUrl = "" }
+    $Script:Wizard = @{ Page = ""; PageAfterSignIn = "Select"; Loaded = @{}; FillingVersions = $false; LoadingVersion = $false; CreatedAppUrl = "" }
     $Script:AppInfo = @{}
     $Script:Connection = $null
     $Script:AskForAccount = $false
@@ -406,6 +430,7 @@ function Start-InstallGUI {
         })
     $NextButton.add_Click({
             switch ($Wizard.Page) {
+                "SignIn" { Start-SignIn }
                 "Select" { Open-SelectedApp }
                 "Details" {
                     Show-Message $ReviewMessage
@@ -517,7 +542,12 @@ function Start-InstallGUI {
             Open-ButtonMenu $AccountButton
         })
     $SignInMenuItem.add_Click({
-            Connect-Intune | Out-Null
+            if ($Wizard.Page -eq "SignIn") {
+                Start-SignIn
+            }
+            else {
+                Connect-Intune | Out-Null
+            }
         })
     $SwitchAccountMenuItem.add_Click({
             Connect-Intune -DifferentAccount | Out-Null
@@ -546,7 +576,7 @@ function Start-InstallGUI {
         $Script:ConnectionSettings = New-ConnectionSettings
         $Script:ConnectionSettingsError = $_.Exception.Message
     }
-    Show-WizardPage "Select"
+    Show-WizardPage "SignIn"
 
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null
@@ -558,16 +588,16 @@ function Start-InstallGUI {
 function Show-WizardPage ($Page) {
 
     $Wizard.Page = $Page
-    foreach ($Name in "Select", "Loading", "Details", "Review", "Creating", "Done") {
+    foreach ($Name in "SignIn", "Select", "Loading", "Details", "Review", "Creating", "Done") {
         (Get-Variable "${Name}Page" -ValueOnly).Visibility = if ($Name -eq $Page) { "Visible" } else { "Collapsed" }
     }
     $LoadingBar.IsIndeterminate = $Page -eq "Loading"
     $CreatingBar.IsIndeterminate = $Page -eq "Creating"
 
     #Steps on the left: finished steps get a check mark, the current step is highlighted
-    $CurrentStep = @{ Select = 0; Loading = 1; Details = 1; Review = 2; Creating = 2; Done = 3 }[$Page]
+    $CurrentStep = @{ SignIn = 0; Select = 1; Loading = 2; Details = 2; Review = 3; Creating = 3; Done = 4 }[$Page]
     $StepIndex = 0
-    foreach ($Step in @($SelectStep, "Select app"), @($DetailsStep, "App details"), @($CreateStep, "Create in Intune")) {
+    foreach ($Step in @($SignInStep, "Sign in"), @($SelectStep, "Select app"), @($DetailsStep, "App details"), @($CreateStep, "Create in Intune")) {
         $Label, $Text = $Step
         $IsCurrent = $StepIndex -eq $CurrentStep
         $Label.Content = if ($StepIndex -lt $CurrentStep) { "$([char]0x2713) $Text" } else { $Text }
@@ -583,6 +613,7 @@ function Show-WizardPage ($Page) {
     Show-ConnectionStatus
     Update-WizardButton
     switch ($Page) {
+        "SignIn" { $NextButton.Focus() | Out-Null }
         "Select" { $SearchBox.Focus() | Out-Null }
         "Details" { $NameBox.Focus() | Out-Null }
         #Not on the next button, so that Enter does not create the app
@@ -599,9 +630,10 @@ function Update-WizardButton {
         $DetailsStatus.Text = "$Problem $($Wizard.VersionMessage)".Trim()
     }
     $BackButton.Visibility = if ($Wizard.Page -in "Creating", "Done") { "Collapsed" } else { "Visible" }
-    $BackButton.IsEnabled = $Wizard.Page -ne "Select"
+    $BackButton.IsEnabled = $Wizard.Page -notin "SignIn", "Select"
     $NextButton.Visibility = if ($Wizard.Page -eq "Creating") { "Collapsed" } else { "Visible" }
     $NextButton.Content = switch ($Wizard.Page) {
+        "SignIn" { if (Test-ConnectionSetup) { "Sign in" } else { "Set up connection" } }
         "Review" { if ($ReviewMessage.Visibility -eq "Visible") { "Try again" } else { "Create in Intune" } }
         "Done" { "Add another app" }
         default { "Next" }
@@ -613,7 +645,7 @@ function Update-WizardButton {
         default { $true }
     }
     #Enter must not create an app by accident
-    $NextButton.IsDefault = $Wizard.Page -in "Select", "Details"
+    $NextButton.IsDefault = $Wizard.Page -in "SignIn", "Select", "Details"
     $CloseButton.IsEnabled = $Wizard.Page -ne "Creating"
     $AccountButton.IsEnabled = $Wizard.Page -ne "Creating"
 }
@@ -733,6 +765,15 @@ function Open-SelectedApp {
     }
 }
 
+#Fill a field unless the user has changed it or there is no value
+function Set-UnchangedField ($Box, $Text) {
+
+    if ($Text -and $Box.Text -ceq "$($Wizard.Loaded[$Box.Name])") {
+        $Box.Text = "$Text"
+        $Wizard.Loaded[$Box.Name] = $Box.Text
+    }
+}
+
 #Show loaded details. Keep fields that the user has changed, and values that the loaded version does not have
 function Set-AppDetail ($NewAppInfo) {
 
@@ -743,13 +784,11 @@ function Set-AppDetail ($NewAppInfo) {
         , @($DescriptionBox, $Description)
         , @($InformationUrlBox, $NewAppInfo.PackageUrl)
         , @($PrivacyUrlBox, $NewAppInfo.PrivacyUrl)
+        , @($DeveloperBox, $NewAppInfo.Author)
+        , @($OwnerBox, $Script:Connection.Account)
     )
     foreach ($Value in $Values) {
-        $Box, $Text = $Value
-        if ($Text -and $Box.Text -ceq "$($Wizard.Loaded[$Box.Name])") {
-            $Box.Text = "$Text"
-            $Wizard.Loaded[$Box.Name] = $Box.Text
-        }
+        Set-UnchangedField @Value
     }
     $IsFirstLoad = $AppInfo -eq $NewAppInfo
     if ($IsFirstLoad -or ($NewAppInfo.Icon -and $AppInfo.Icon -eq $Wizard.Loaded.Icon)) {
@@ -803,9 +842,6 @@ function Start-VersionInfo {
                 $NewAppInfo.PackageName = ""
             }
             Set-AppDetail $NewAppInfo
-            if ($NewAppInfo.Author) {
-                $AppInfo.Author = $NewAppInfo.Author
-            }
         }
         else {
             $Wizard.VersionMessage = "The details of this version could not be loaded, so nothing was changed."
@@ -822,7 +858,7 @@ function Reset-AppDetail {
     $Wizard.Loaded = @{}
     $Wizard.LoadingVersion = $false
     $Wizard.VersionMessage = ""
-    foreach ($Box in $NameBox, $PublisherBox, $DescriptionBox, $InformationUrlBox, $PrivacyUrlBox, $OverrideBox) {
+    foreach ($Box in $NameBox, $PublisherBox, $DescriptionBox, $InformationUrlBox, $PrivacyUrlBox, $DeveloperBox, $OwnerBox, $OverrideBox) {
         $Box.Text = ""
     }
     foreach ($Checkbox in $WhitelistCheckbox, $AllowUninstallCheckbox, $InstallUserContextCheckbox) {
@@ -848,6 +884,8 @@ function Show-Review {
 
     $ReviewName.Text = $NameBox.Text
     $ReviewPublisher.Text = $PublisherBox.Text
+    $ReviewDeveloper.Text = if ($DeveloperBox.Text.Trim()) { $DeveloperBox.Text } else { "None" }
+    $ReviewOwner.Text = if ($OwnerBox.Text.Trim()) { $OwnerBox.Text } else { "None" }
     $ReviewId.Text = $AppInfo.ID
     $ReviewVersion.Text = $VersionBox.SelectedItem.Content
     $ReviewArguments.Text = if ($OverrideBox.Text.Trim()) { $OverrideBox.Text.Trim() } else { "None" }
@@ -859,6 +897,20 @@ function Show-Review {
     $ReviewOptions.Text = if ($Options) { $Options -join ", " } else { "None" }
     $ReviewIcon.Source = $AppIcon.Source
     $ReviewIcon.Visibility = if ($AppIcon.Source) { "Visible" } else { "Collapsed" }
+}
+
+#Text that shows in Intune how the app was created
+function Get-AppNote {
+
+    #The download link looks like https://github.com/<owner>/<repository>/archive/refs/tags/v<version>.zip
+    $Repository, $WingetInstallVersion = $WIGithubLink -split '/archive/refs/tags/v|\.zip$'
+    @(
+        "Created with Winget Intune Packager $WingetIntunePackager"
+        "https://github.com/Romanitho/WingetIntunePackager"
+        ""
+        "Uses Winget-Install $($WingetInstallVersion | Select-Object -First 1)"
+        $Repository
+    ) -join "`n"
 }
 
 #Everything Intune needs, taken from the app details
@@ -883,8 +935,10 @@ function Get-Win32AppArgument {
         DisplayName             = $NameBox.Text.Trim()
         Publisher               = $PublisherBox.Text.Trim()
         Description             = $DescriptionBox.Text.Trim()
+        Developer               = $DeveloperBox.Text.Trim()
+        Owner                   = $OwnerBox.Text.Trim()
         AppVersion              = $Version
-        Notes                   = $WIGithubLink
+        Notes                   = Get-AppNote
         InstallCommandLine      = $InstallCmd
         UninstallCommandLine    = "$PowerShellCmd -AppIDs ""$($AppInfo.ID)"" -Uninstall"
         InstallExperience       = if ($InstallUserContextCheckbox.IsChecked) { "user" } else { "system" }
@@ -898,27 +952,36 @@ function Get-Win32AppArgument {
     if ($PrivacyUrlBox.Text.Trim()) {
         $Win32AppArgs.PrivacyURL = $PrivacyUrlBox.Text.Trim()
     }
-    if ($AppInfo.Author) {
-        $Win32AppArgs.Developer = $AppInfo.Author
-    }
     $Win32AppArgs
 }
 
-#Ask for the settings and the sign-in if they are missing, then create the app
+#Ask for the settings if they are missing, sign in and continue with the page that was open before
+function Start-SignIn {
+
+    Show-Message $SignInMessage
+    if ($Script:ConnectionSettingsError) {
+        Edit-ConnectionSettings $Script:ConnectionSettingsError "Error"
+    }
+    elseif (!(Test-ConnectionSetup)) {
+        Edit-ConnectionSettings "Enter the connection settings first. After you save them, you sign in." "Info"
+    }
+    if (!(Test-ConnectionSetup)) {
+        #The user has canceled the settings
+        return
+    }
+    if (Connect-Intune -Quiet) {
+        Show-WizardPage $Wizard.PageAfterSignIn
+    }
+    else {
+        Show-Message $SignInMessage "You are not signed in.`n$SignInError" "Warning"
+    }
+}
+
+#Renew the sign-in if necessary, then create the app
 function Start-AppCreation {
 
     Show-Message $ReviewMessage
     Update-WizardButton
-    if ($Script:ConnectionSettingsError) {
-        Edit-ConnectionSettings $Script:ConnectionSettingsError "Error"
-    }
-    elseif ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
-        Edit-ConnectionSettings "Enter the connection settings first. After you save them, you sign in and the app is created." "Info"
-    }
-    if ($Script:ConnectionSettingsError -or (Test-ConnectionSettings $Script:ConnectionSettings).Count) {
-        #The user has canceled the settings
-        return
-    }
     #The Intune module stops if the token expires within 10 minutes
     if (!(Test-IntuneConnection 20) -and !(Connect-Intune -Quiet)) {
         Show-Message $ReviewMessage "You are not signed in, so the app was not created. Your entries are still here.`n$SignInError" "Warning"
@@ -995,13 +1058,20 @@ function Test-IntuneConnection ($Minutes = 0) {
     $null -ne $Script:Connection -and $Script:Connection.ExpiresOn -gt [datetime]::UtcNow.AddMinutes($Minutes)
 }
 
-#Show the account and what Create in Intune will do next
+#Returns whether the connection settings are complete
+function Test-ConnectionSetup {
+
+    !$Script:ConnectionSettingsError -and !(Test-ConnectionSettings $Script:ConnectionSettings).Count
+}
+
+#Show the account and what the user can do next
 function Show-ConnectionStatus {
 
-    $IsSetUp = !$Script:ConnectionSettingsError -and !(Test-ConnectionSettings $Script:ConnectionSettings).Count
-    $IsSignedIn = Test-IntuneConnection
-    if ($IsSignedIn) {
-        $Account = $Script:Connection.Account
+    $IsSetUp = Test-ConnectionSetup
+    $IsSignedIn = $null -ne $Script:Connection
+    $IsValid = Test-IntuneConnection
+    $Account = $Script:Connection.Account
+    if ($IsValid) {
         $AccountText.Text = $Account
         $AccountDot.Fill = "#FF0B6A0B"
         $AccountMenuTitle.Text = $Account
@@ -1010,25 +1080,30 @@ function Show-ConnectionStatus {
         $ConnectionTitle.Foreground = "#FF0B6A0B"
         $ConnectionDetails.Text = "Signed in as $Account."
     }
+    elseif ($IsSignedIn) {
+        $AccountText.Text = "Sign-in expired"
+        $AccountDot.Fill = "#FFC9A500"
+        $AccountMenuTitle.Text = $Account
+        $AccountMenuDetails.Text = "The sign-in has expired"
+        $ConnectionTitle.Text = "Sign-in expired"
+        $ConnectionTitle.Foreground = "#FF8A4B00"
+        $ConnectionDetails.Text = "It is renewed when you select Create in Intune. You may have to sign in again."
+    }
     elseif ($IsSetUp) {
         $AccountText.Text = "Not signed in"
         $AccountDot.Fill = "#FFC9A500"
         $AccountMenuTitle.Text = "Not signed in"
-        $AccountMenuDetails.Text = "You are asked to sign in when needed"
-        $ConnectionTitle.Text = "Not signed in yet"
-        $ConnectionTitle.Foreground = "#FF8A4B00"
-        $ConnectionDetails.Text = "You sign in when you select Create in Intune. The app is then created right away."
+        $AccountMenuDetails.Text = "Sign in to continue"
+        $SignInText.Text = "Sign in with an account that may create apps in Intune. After that, you select the app."
     }
     else {
         $AccountText.Text = "Not set up"
         $AccountDot.Fill = "#FF8A8A8A"
         $AccountMenuTitle.Text = "No connection set up yet"
-        $AccountMenuDetails.Text = "You are asked for the settings when needed"
-        $ConnectionTitle.Text = "Connection not set up yet"
-        $ConnectionTitle.Foreground = "#FF8A4B00"
-        $ConnectionDetails.Text = "Create in Intune first asks for the connection settings and the sign-in. Your entries are kept."
+        $AccountMenuDetails.Text = "Set up the connection to continue"
+        $SignInText.Text = "The connection to Intune is not set up yet. Enter the connection settings once, then sign in."
     }
-    $SignInMenuItem.Visibility = if ($IsSetUp -and !$IsSignedIn) { "Visible" } else { "Collapsed" }
+    $SignInMenuItem.Visibility = if ($IsSetUp -and !$IsValid) { "Visible" } else { "Collapsed" }
     $SwitchAccountMenuItem.Visibility = if ($IsSignedIn) { "Visible" } else { "Collapsed" }
     $SignOutMenuItem.Visibility = $SwitchAccountMenuItem.Visibility
 }
@@ -1046,6 +1121,7 @@ function Edit-ConnectionSettings ($Message, $MessageType) {
         }
     }
     Show-ConnectionStatus
+    Update-WizardButton
 }
 
 #Sign in and return whether it worked. If the user cancels, an existing sign-in stays valid. Quiet does not show the
@@ -1087,6 +1163,9 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
     if ($Header.ExpiresOn) {
         $Script:Connection = @{ Account = $Global:AccessToken.Account.Username; ExpiresOn = $Header.ExpiresOn }
         $Script:AskForAccount = $false
+        if ($AppInfo.ID) {
+            Set-UnchangedField $OwnerBox $Script:Connection.Account
+        }
     }
     elseif (!$Quiet -and $SignInError -and $SignInError -notmatch 'cancell?ed') {
         [System.Windows.MessageBox]::Show($WingetIntunePackagerForm, "The sign-in did not work.`n`n$SignInError", "Winget Intune Packager", "OK", "Warning") | Out-Null
@@ -1096,7 +1175,7 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
     return [bool]$Header.ExpiresOn
 }
 
-#Forget the account and the token
+#Forget the account and the token. The wizard can only be used again after a new sign-in
 function Disconnect-Intune {
 
     Clear-MsalTokenCache
@@ -1105,7 +1184,13 @@ function Disconnect-Intune {
     $Global:AccessTokenTenantID = $null
     $Script:Connection = $null
     $Script:AskForAccount = $true
-    Show-ConnectionStatus
+    if ($Wizard.Page -ne "SignIn") {
+        #The result of a loading app must not open the next page
+        Stop-BackgroundTask "AppInfo"
+        $Wizard.PageAfterSignIn = if ($Wizard.Page -eq "Loading") { "Select" } else { $Wizard.Page }
+        Show-Message $SignInMessage
+        Show-WizardPage "SignIn"
+    }
 }
 
 #The Intune module keeps the token in global variables, which a background task cannot see

@@ -123,13 +123,17 @@ function Connect-MSIntuneGraph {
 }
 function Clear-MsalTokenCache {}
 
-#Open the wizard and run $WizardAct while it is visible. Background tasks do not run: $BackgroundCalls has their arguments,
+#Open the wizard and run $WizardAct while it is visible. The user is signed in, unless -SignedOut is used. Background tasks do not run: $BackgroundCalls has their arguments,
 #and Complete-FakeTask calls OnCompleted of the last task with this name
-function Invoke-WithWizard ([scriptblock]$WizardAct) {
+function Invoke-WithWizard ([scriptblock]$WizardAct, [switch]$SignedOut) {
 
     $Script:BackgroundCalls = New-Object System.Collections.ArrayList
     Invoke-WithDialog { Start-InstallGUI } {
         try {
+            if (!$SignedOut) {
+                $Script:Connection = @{ Account = "admin@contoso.com"; ExpiresOn = [datetime]::UtcNow.AddHours(1) }
+                Show-WizardPage "Select"
+            }
             & $WizardAct
         }
         finally {

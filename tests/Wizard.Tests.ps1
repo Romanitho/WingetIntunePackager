@@ -50,10 +50,12 @@ Describe "Wizard" {
     }
 
     Describe "Start-InstallGUI" {
-        It "starts with the search and stops all tasks at the end" {
-            Invoke-WithWizard {
-                $Wizard.Page | Should -Be "Select"
-                $NextButton.IsEnabled | Should -BeFalse
+        It "starts with the sign-in and stops all tasks at the end" {
+            Invoke-WithWizard -SignedOut {
+                $Wizard.Page | Should -Be "SignIn"
+                $SelectPage.Visibility | Should -Be "Collapsed"
+                $NextButton.Content | Should -Be "Sign in"
+                $NextButton.IsEnabled | Should -BeTrue
                 $BackButton.IsEnabled | Should -BeFalse
                 Invoke-Click $GithubLink
             }
@@ -64,7 +66,7 @@ Describe "Wizard" {
         It "opens the settings with the reason if they cannot be read" {
             Mock Read-ConnectionSettings { throw "Broken file" }
             Mock Show-ConnectionSettings {}
-            Invoke-WithWizard { Invoke-Click $SettingsMenuItem }
+            Invoke-WithWizard -SignedOut { Invoke-Click $SettingsMenuItem }
             Should -Invoke Show-ConnectionSettings -Times 1 -Exactly -ParameterFilter { $Message -eq "Broken file" -and $MessageType -eq "Error" }
         }
 
@@ -118,13 +120,14 @@ Describe "Wizard" {
 
         It "signs in and out with the account menu" {
             Mock Show-ConnectionSettings {}
-            Invoke-WithWizard {
+            Invoke-WithWizard -SignedOut {
                 Invoke-Click $AccountButton
                 $AccountButton.ContextMenu.IsOpen | Should -BeTrue
                 $AccountButton.ContextMenu.IsOpen = $false
                 Invoke-Click $SettingsMenuItem
                 Invoke-Click $SignInMenuItem
                 Test-IntuneConnection | Should -BeTrue
+                $Wizard.Page | Should -Be "Select"
                 Invoke-Click $SettingsMenuItem
                 Invoke-Click $SwitchAccountMenuItem
                 $FakeSignIn.Calls[-1].Interactive | Should -BeTrue
@@ -153,21 +156,22 @@ Describe "Wizard" {
 
     Describe "Show-WizardPage" {
         It "only shows <Page> and marks the finished steps" -ForEach @(
-            @{ Page = "Select"; Done = 0 }
-            @{ Page = "Loading"; Done = 1 }
-            @{ Page = "Details"; Done = 1 }
-            @{ Page = "Review"; Done = 2 }
-            @{ Page = "Creating"; Done = 2 }
-            @{ Page = "Done"; Done = 3 }
+            @{ Page = "SignIn"; Done = 0 }
+            @{ Page = "Select"; Done = 1 }
+            @{ Page = "Loading"; Done = 2 }
+            @{ Page = "Details"; Done = 2 }
+            @{ Page = "Review"; Done = 3 }
+            @{ Page = "Creating"; Done = 3 }
+            @{ Page = "Done"; Done = 4 }
         ) {
             Invoke-WithWizard {
                 Open-TestApp
                 Show-WizardPage $Page
-                foreach ($Name in "Select", "Loading", "Details", "Review", "Creating", "Done") {
+                foreach ($Name in "SignIn", "Select", "Loading", "Details", "Review", "Creating", "Done") {
                     $Expected = if ($Name -eq $Page) { "Visible" } else { "Collapsed" }
                     (Get-Variable "${Name}Page" -ValueOnly).Visibility | Should -Be $Expected
                 }
-                @($SelectStep, $DetailsStep, $CreateStep | Where-Object { $_.Content[0] -eq [char]0x2713 }).Count | Should -Be $Done
+                @($SignInStep, $SelectStep, $DetailsStep, $CreateStep | Where-Object { $_.Content[0] -eq [char]0x2713 }).Count | Should -Be $Done
             }
         }
     }
@@ -318,7 +322,36 @@ Describe "Wizard" {
         }
     }
 
+    Describe "Set-UnchangedField" {
+        It "only replaces the text that it has set itself" {
+            Invoke-WithWizard {
+                Set-UnchangedField $OwnerBox "one"
+                Set-UnchangedField $OwnerBox "two"
+                Set-UnchangedField $OwnerBox ""
+                $OwnerBox.Text | Should -Be "two"
+                $OwnerBox.Text = ""
+                Set-UnchangedField $OwnerBox "three"
+                $OwnerBox.Text | Should -BeNullOrEmpty
+            }
+        }
+    }
+
     Describe "Set-AppDetail" {
+        It "fills the developer, and the account as owner" {
+            Invoke-WithWizard {
+                Open-TestApp
+                $DeveloperBox.Text | Should -Be "Igor"
+                $OwnerBox.Text | Should -Be "admin@contoso.com"
+                $FakeSignIn.Account = "other@contoso.com"
+                Connect-Intune -DifferentAccount | Out-Null
+                $OwnerBox.Text | Should -Be "other@contoso.com"
+                $OwnerBox.Text = "IT team"
+                $FakeSignIn.Account = "admin@contoso.com"
+                Connect-Intune -DifferentAccount | Out-Null
+                $OwnerBox.Text | Should -Be "IT team"
+            }
+        }
+
         It "keeps changed fields and values that are missing in the new version" {
             Invoke-WithWizard {
                 Open-TestApp
@@ -438,14 +471,36 @@ Describe "Wizard" {
                 $ReviewVersion.Text | Should -Be "Always the latest (now 24.09)"
                 $ReviewArguments.Text | Should -Be "None"
                 $ReviewContext.Text | Should -Be "System"
+                $ReviewDeveloper.Text | Should -Be "Igor"
+                $ReviewOwner.Text | Should -Be "admin@contoso.com"
                 $ReviewOptions.Text | Should -Be "None"
+                $OwnerBox.Text = ""
                 $OverrideBox.Text = "/S"
                 $InstallUserContextCheckbox.IsChecked = $AllowUninstallCheckbox.IsChecked = $WhitelistCheckbox.IsChecked = $true
                 Show-Review
                 $ReviewArguments.Text | Should -Be "/S"
                 $ReviewContext.Text | Should -Be "User"
+                $ReviewOwner.Text | Should -Be "None"
                 $ReviewOptions.Text | Should -Be "Allow uninstall, WAU allow list"
             }
+        }
+    }
+
+    Describe "Get-AppNote" {
+        It "names the versions and links to the repositories" {
+            $WingetIntunePackager = "1.2.3"
+            $WIGithubLink = "https://github.com/Romanitho/Winget-Install/archive/refs/tags/v1.11.3.zip"
+            (Get-AppNote) -split "`n" | Should -BeExactly @(
+                "Created with Winget Intune Packager 1.2.3"
+                "https://github.com/Romanitho/WingetIntunePackager"
+                ""
+                "Uses Winget-Install 1.11.3"
+                "https://github.com/Romanitho/Winget-Install"
+            )
+        }
+
+        It "fits to the download link of the app" {
+            Get-AppNote | Should -Match "Uses Winget-Install \d+\.\d+\.\d+\nhttps://github\.com/Romanitho/Winget-Install$"
         }
     }
 
@@ -456,7 +511,9 @@ Describe "Wizard" {
                 $Arguments = Get-Win32AppArgument
                 $Arguments.DisplayName | Should -Be "7-Zip"
                 $Arguments.Developer | Should -Be "Igor"
+                $Arguments.Owner | Should -Be "admin@contoso.com"
                 $Arguments.AppVersion | Should -BeNullOrEmpty
+                $Arguments.Notes | Should -BeLike "Created with Winget Intune Packager*"
                 $Arguments.InstallExperience | Should -Be "system"
                 $Arguments.InstallCommandLine | Should -BeExactly '"%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1 -AppIDs "7zip.7zip"'
                 $Arguments.UninstallCommandLine | Should -BeExactly '"%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1 -AppIDs "7zip.7zip" -Uninstall'
@@ -472,10 +529,14 @@ Describe "Wizard" {
                 $VersionBox.SelectedIndex = 1
                 $OverrideBox.Text = " /S "
                 $PrivacyUrlBox.Text = "https://example.com/privacy"
+                $DeveloperBox.Text = "Contoso"
+                $OwnerBox.Text = " IT team "
                 $InstallUserContextCheckbox.IsChecked = $AllowUninstallCheckbox.IsChecked = $WhitelistCheckbox.IsChecked = $true
                 $Arguments = Get-Win32AppArgument
                 $Arguments.AppVersion | Should -Be "24.09"
                 $Arguments.InstallExperience | Should -Be "user"
+                $Arguments.Developer | Should -Be "Contoso"
+                $Arguments.Owner | Should -BeExactly "IT team"
                 $Arguments.AllowAvailableUninstall | Should -BeTrue
                 $Arguments.PrivacyURL | Should -Be "https://example.com/privacy"
                 $Arguments.InstallCommandLine | Should -BeLike '* -AppIDs "7zip.7zip --version 24.09 --override \"/S\"" -WAUWhiteList'
@@ -510,10 +571,72 @@ public static string[] Split(string commandLine) {
         }
     }
 
-    Describe "Start-AppCreation" {
-        It "signs in, prepares the package and creates the app" {
+    Describe "Start-SignIn" {
+        It "opens the search after the sign-in" {
+            Invoke-WithWizard -SignedOut {
+                Invoke-Click $NextButton
+                $Wizard.Page | Should -Be "Select"
+            }
+        }
+
+        It "stays on the page and shows the reason if the sign-in is canceled" {
+            $FakeSignIn.Warning = "User canceled authentication."
+            Invoke-WithWizard -SignedOut {
+                Start-SignIn
+                $Wizard.Page | Should -Be "SignIn"
+                $SignInMessage.Child.Content.Text | Should -BeLike "You are not signed in.*User canceled authentication."
+            }
+        }
+
+        It "asks for missing settings first and stops if the user cancels" {
+            $Saved = New-ConnectionSettings
+            Mock Show-ConnectionSettings {}
+            Invoke-WithWizard -SignedOut {
+                Start-SignIn
+                $Wizard.Page | Should -Be "SignIn"
+            }
+            Should -Invoke Show-ConnectionSettings -Times 1 -Exactly
+            $FakeSignIn.Calls.Count | Should -Be 0
+        }
+
+        It "shows why the settings cannot be read, and signs in after they are saved" {
+            Mock Read-ConnectionSettings { throw "Broken file" }
+            Mock Show-ConnectionSettings { New-ConnectionSettings "contoso.com" "01234567-89ab-cdef-0123-456789abcdef" }
+            Invoke-WithWizard -SignedOut {
+                Start-SignIn
+                $Wizard.Page | Should -Be "Select"
+            }
+            Should -Invoke Show-ConnectionSettings -Times 1 -Exactly -ParameterFilter { $Message -eq "Broken file" }
+        }
+
+        It "returns to the entries after signing out and in again" {
             Invoke-WithWizard {
                 Open-TestReview
+                Invoke-Click $SignOutMenuItem
+                $Wizard.Page | Should -Be "SignIn"
+                Start-SignIn
+                $Wizard.Page | Should -Be "Review"
+                $NameBox.Text | Should -Be "7-Zip"
+            }
+        }
+
+        It "returns to the search if the user signs out while an app is loading" {
+            Invoke-WithWizard {
+                Show-WizardPage "Loading"
+                Disconnect-Intune
+                Start-SignIn
+                $Wizard.Page | Should -Be "Select"
+                Should -Invoke Stop-BackgroundTask -Times 1 -Exactly -ParameterFilter { $Name -eq "AppInfo" }
+            }
+        }
+    }
+
+    Describe "Start-AppCreation" {
+        It "renews the sign-in, prepares the package and creates the app" {
+            Invoke-WithWizard {
+                Open-TestReview
+                #The Intune module needs more than 10 minutes
+                $Script:Connection.ExpiresOn = [datetime]::UtcNow.AddMinutes(5)
                 Invoke-Click $NextButton
                 $FakeSignIn.Calls.Count | Should -Be 1
                 $Wizard.Page | Should -Be "Creating"
@@ -527,32 +650,11 @@ public static string[] Split(string commandLine) {
             }
         }
 
-        It "asks for missing settings first and stops if the user cancels" {
-            $Saved = New-ConnectionSettings
-            Mock Show-ConnectionSettings {}
-            Invoke-WithWizard {
-                Open-TestReview
-                Start-AppCreation
-                $Wizard.Page | Should -Be "Review"
-            }
-            Should -Invoke Show-ConnectionSettings -Times 1 -Exactly
-            $FakeSignIn.Calls.Count | Should -Be 0
-        }
-
-        It "continues after the settings are saved" {
-            $Saved = New-ConnectionSettings
-            Mock Show-ConnectionSettings { New-ConnectionSettings "contoso.com" "01234567-89ab-cdef-0123-456789abcdef" }
-            Invoke-WithWizard {
-                Open-TestReview
-                Start-AppCreation
-                $Wizard.Page | Should -Be "Creating"
-            }
-        }
-
-        It "keeps the entries if the sign-in is canceled" {
+        It "keeps the entries if the renewal is canceled" {
             $FakeSignIn.Warning = "User canceled authentication."
             Invoke-WithWizard {
                 Open-TestReview
+                $Script:Connection.ExpiresOn = [datetime]::UtcNow.AddMinutes(-1)
                 Start-AppCreation
                 $Wizard.Page | Should -Be "Review"
                 $ReviewMessage.Child.Content.Text | Should -BeLike "You are not signed in*User canceled authentication."

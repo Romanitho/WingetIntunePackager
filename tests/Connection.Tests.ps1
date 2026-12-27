@@ -42,16 +42,17 @@ Describe "Connection" {
     Describe "Show-ConnectionStatus" {
         It "shows that the connection is not set up" {
             $Saved = New-ConnectionSettings
-            Invoke-WithWizard {
+            Invoke-WithWizard -SignedOut {
                 $AccountText.Text | Should -Be "Not set up"
+                $NextButton.Content | Should -Be "Set up connection"
                 $SignInMenuItem.Visibility | Should -Be "Collapsed"
                 $SignOutMenuItem.Visibility | Should -Be "Collapsed"
                 $SettingsMenuItem.Visibility | Should -Be "Visible"
             }
         }
 
-        It "shows that nobody is signed in, or the account" {
-            Invoke-WithWizard {
+        It "shows that nobody is signed in, the account, or that the sign-in has expired" {
+            Invoke-WithWizard -SignedOut {
                 $AccountText.Text | Should -Be "Not signed in"
                 $SignInMenuItem.Visibility | Should -Be "Visible"
                 Connect-Intune | Should -BeTrue
@@ -61,14 +62,15 @@ Describe "Connection" {
                 $SignOutMenuItem.Visibility | Should -Be "Visible"
                 $Script:Connection.ExpiresOn = [datetime]::UtcNow.AddMinutes(-1)
                 Show-ConnectionStatus
-                $AccountText.Text | Should -Be "Not signed in"
+                $AccountText.Text | Should -Be "Sign-in expired"
+                $SignInMenuItem.Visibility | Should -Be "Visible"
             }
         }
     }
 
     Describe "Connect-Intune" {
         It "signs in with the settings, then renews the token without asking" {
-            Invoke-WithWizard {
+            Invoke-WithWizard -SignedOut {
                 Connect-Intune | Should -BeTrue
                 Connect-Intune | Should -BeTrue
             }
@@ -108,12 +110,26 @@ Describe "Connection" {
                 Connect-Intune | Out-Null
                 Invoke-Click $SignOutMenuItem
                 $AccountText.Text | Should -Be "Not signed in"
+                $Wizard.Page | Should -Be "SignIn"
                 $Global:AccessToken | Should -BeNullOrEmpty
                 $Global:AuthenticationHeader | Should -BeNullOrEmpty
                 Connect-Intune | Out-Null
             }
             Should -Invoke Clear-MsalTokenCache -Times 1 -Exactly
             $FakeSignIn.Calls[-1].Interactive | Should -BeTrue
+        }
+    }
+
+    Describe "Test-ConnectionSetup" {
+        It "needs complete settings without an error" {
+            $Script:ConnectionSettingsError = $null
+            $Script:ConnectionSettings = $Saved
+            Test-ConnectionSetup | Should -BeTrue
+            $Script:ConnectionSettingsError = "Broken file"
+            Test-ConnectionSetup | Should -BeFalse
+            $Script:ConnectionSettingsError = $null
+            $Script:ConnectionSettings = New-ConnectionSettings
+            Test-ConnectionSetup | Should -BeFalse
         }
     }
 
