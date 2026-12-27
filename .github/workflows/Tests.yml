@@ -27,7 +27,7 @@ jobs:
             shell: pwsh
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run tests
         shell: ${{ matrix.shell }}
