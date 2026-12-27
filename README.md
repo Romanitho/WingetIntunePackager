@@ -14,6 +14,10 @@ This tool auto create Intune app package from Winget app repository using https:
 
 ## Prerequisites
 
+The tool runs on Windows only, in Windows PowerShell 5.1 or in PowerShell 7. macOS and Linux are not supported.
+
+To sign in from PowerShell 7, you need the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. Without it, the sign-in opens in your browser, and you have to use **http://localhost** as redirect URI, both in the app registration below and in the tool.
+
 Before using the tool, you must create an app registration in Entra:
 
 1. Open the **Microsoft Entra admin center**
@@ -30,3 +34,14 @@ tenant_id=
 client_id=
 redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient
 ```
+
+The file is loaded automatically when the tool starts. If you change it while the tool is running, click **Reload config**.
+
+
+## App icons
+When you click **Check**, the tool looks for an icon by package ID: first in the winget manifest, then in the [UniGetUI](https://github.com/Devolutions/UniGetUI) icon database. If there is no icon or it does not fit, you can:
+
+- drop an image file, an image or an image URL on the preview
+- click **Select Icon...** to load an icon from a file, a URL or the clipboard, or to search for one in the browser
+
+PNG, JPG and ICO images are supported. Every icon is converted to a square PNG with up to 256x256 pixels before it is uploaded to Intune.
