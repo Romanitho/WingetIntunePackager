@@ -36,7 +36,7 @@ $Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/na
 $Script:IconCache = [hashtable]::Synchronized(@{})
 #Functions that background tasks need
 $Script:BackgroundFunctions = @(
-    "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
+    "Invoke-Winget", "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
     "ConvertTo-Image", "Get-ImageFromUrl", "Save-AppIcon"
     "Get-GithubRepository", "New-IntuneWinFile", "New-WingetInstallPackage", "Set-IntuneToken", "New-IntuneApp"
 )
@@ -722,7 +722,13 @@ function Open-SelectedApp {
         #The list of all versions is not needed right away, so do not wait for it
         Start-BackgroundTask "Versions" { param ($AppID) Get-WingetAppVersion $AppID } @{ AppID = $NewAppInfo.ID } {
             param ($Result)
-            Set-VersionList @($Result)
+            if (@($Result)) {
+                Set-VersionList @($Result)
+            }
+            else {
+                $Wizard.VersionMessage = "The list of all versions could not be loaded."
+                Update-WizardButton
+            }
         }
     }
 }
@@ -1496,11 +1502,25 @@ function Get-WingetCmd {
 
 }
 
+#Run winget with the given arguments and return its output
+function Invoke-Winget {
+
+    foreach ($Try in 1..3) {
+        $Output = & $Winget @args
+        #winget sometimes ends with this internal error if it runs several times at once
+        if ($LASTEXITCODE -ne -1978335231) {
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $Output
+}
+
 #Search winget and return name, ID and version of each app
 function Get-WingetAppList ($SearchApp) {
 
     #Search for winget apps
-    $AppResult = & $Winget search $SearchApp --accept-source-agreements --source winget
+    $AppResult = Invoke-Winget search $SearchApp --accept-source-agreements --source winget
 
     #Start Convertion of winget format to an array. Check if "-----" exists
     if (!($AppResult -match "-----")) {
@@ -1541,7 +1561,7 @@ function Get-WingetAppList ($SearchApp) {
 #Get all versions of an app, newest first
 function Get-WingetAppVersion ($AppID) {
 
-    $AppResult = & $Winget show --id $AppID --exact --versions --source winget --accept-source-agreements
+    $AppResult = Invoke-Winget show --id $AppID --exact --versions --source winget --accept-source-agreements
     $InList = $false
     foreach ($Line in $AppResult -split "\r?\n" | Where-Object { $_.Trim() }) {
         if ($InList) {
@@ -1561,10 +1581,10 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
 
     #Search for winget apps
     if ($AppVersion) {
-        $AppResult = & $Winget show --id $AppID --exact --source winget --version $AppVersion --accept-source-agreements
+        $AppResult = Invoke-Winget show --id $AppID --exact --source winget --version $AppVersion --accept-source-agreements
     }
     else {
-        $AppResult = & $Winget show --id $AppID --exact --source winget --accept-source-agreements
+        $AppResult = Invoke-Winget show --id $AppID --exact --source winget --accept-source-agreements
     }
 
     #Check if App and Version exists

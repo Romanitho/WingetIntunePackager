@@ -360,6 +360,17 @@ Describe "Wizard" {
         }
     }
 
+    Describe "Version list" {
+        It "says if the list could not be loaded" {
+            Invoke-WithWizard {
+                Open-TestApp
+                Complete-FakeTask "Versions" $null
+                $DetailsStatus.Text | Should -Be "The list of all versions could not be loaded."
+                $NextButton.IsEnabled | Should -BeTrue
+            }
+        }
+    }
+
     Describe "Start-VersionInfo" {
         BeforeEach {
             $SelectVersion = {

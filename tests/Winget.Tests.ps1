@@ -38,6 +38,31 @@ Describe "Get-WingetCmd" {
     }
 }
 
+Describe "Invoke-Winget" {
+    BeforeEach {
+        $Runs = @{ Count = 0; Failures = 0 }
+        Mock Start-Sleep {}
+        Mock Invoke-FakeWinget {
+            $Runs.Count++
+            $Global:LASTEXITCODE = if ($Runs.Count -le $Runs.Failures) { -1978335231 } else { 0 }
+            if (!$LASTEXITCODE) { "$args" }
+        }
+    }
+    AfterEach {
+        $Global:LASTEXITCODE = 0
+    }
+
+    It "runs winget <Expected> times after <Failures> internal errors" -ForEach @(
+        @{ Failures = 0; Expected = 1; Output = "show --id x" }
+        @{ Failures = 2; Expected = 3; Output = "show --id x" }
+        @{ Failures = 9; Expected = 3; Output = $null }
+    ) {
+        $Runs.Failures = $Failures
+        Invoke-Winget show --id x | Should -Be $Output
+        $Runs.Count | Should -Be $Expected
+    }
+}
+
 Describe "Get-WingetAppList" {
     BeforeEach {
         Mock Write-Host {}
