@@ -32,6 +32,8 @@ $Script:IconDatabaseUrl = "https://raw.githubusercontent.com/Devolutions/UniGetU
 #Connection settings saved by the tool
 $Script:SavedConfigFile = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "WingetIntunePackager\config.env"
 $Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+#Microsoft's module for the sign-in without an own Entra app. Older versions cannot select an account
+$Script:GraphModuleVersion = "2.39.0"
 #Icon database, shared by all background tasks so that it is downloaded only once
 $Script:IconCache = [hashtable]::Synchronized(@{})
 #Windows releases for the requirements, with the value that Intune uses
@@ -448,6 +450,7 @@ function Start-InstallGUI {
     $Script:AppInfo = @{}
     $Script:Connection = $null
     $Script:AskForAccount = $false
+    $Script:SignInProcess = $null
 
 
     ### FORM ACTIONS ###
@@ -487,6 +490,9 @@ function Start-InstallGUI {
             #Closing now would leave an incomplete app in Intune
             if ($Wizard.Page -eq "Creating") {
                 $_.Cancel = $true
+            }
+            elseif ($Script:SignInProcess) {
+                Stop-SignInProcess
             }
         })
     $GithubLink.add_Click({
@@ -678,7 +684,7 @@ function Update-WizardButton {
     $BackButton.IsEnabled = $Wizard.Page -notin "SignIn", "Select"
     $NextButton.Visibility = if ($Wizard.Page -eq "Creating") { "Collapsed" } else { "Visible" }
     $NextButton.Content = switch ($Wizard.Page) {
-        "SignIn" { if (Test-ConnectionSetup) { "Sign in" } else { "Set up connection" } }
+        "SignIn" { if (Test-ConnectionSetup) { "Sign in" } else { "Check settings" } }
         "Review" { if ($ReviewMessage.Visibility -eq "Visible") { "Try again" } else { "Create in Intune" } }
         "Done" { "Add another app" }
         default { "Next" }
@@ -1063,13 +1069,17 @@ function Start-SignIn {
         Edit-ConnectionSettings $Script:ConnectionSettingsError "Error"
     }
     elseif (!(Test-ConnectionSetup)) {
-        Edit-ConnectionSettings "Enter the connection settings first. After you save them, you sign in." "Info"
+        Edit-ConnectionSettings "Complete the connection settings first. After you save them, you sign in." "Info"
     }
     if (!(Test-ConnectionSetup)) {
         #The user has canceled the settings
         return
     }
+    if (!(Test-OwnEntraApp)) {
+        Show-Message $SignInMessage "The sign-in window from Microsoft opens in a moment. The first time, this takes longer because the module Microsoft.Graph.Authentication is installed for your user account." "Info"
+    }
     if (Connect-Intune -Quiet) {
+        Show-Message $SignInMessage
         Show-WizardPage $Wizard.PageAfterSignIn
     }
     else {
@@ -1165,6 +1175,12 @@ function Test-ConnectionSetup {
     !$Script:ConnectionSettingsError -and !(Test-ConnectionSettings $Script:ConnectionSettings).Count
 }
 
+#Without a client ID, the sign-in uses the app that Microsoft provides
+function Test-OwnEntraApp {
+
+    [bool]$Script:ConnectionSettings.ClientId
+}
+
 #Show the account and what the user can do next
 function Show-ConnectionStatus {
 
@@ -1195,14 +1211,21 @@ function Show-ConnectionStatus {
         $AccountDot.Fill = "#FFC9A500"
         $AccountMenuTitle.Text = "Not signed in"
         $AccountMenuDetails.Text = "Sign in to continue"
-        $SignInText.Text = "Sign in with an account that may create apps in Intune. After that, you select the app."
+        $SignInText.Text = if (Test-OwnEntraApp) {
+            "Sign in with an account that has the permission to create apps in Intune. After that, you select the app."
+        }
+        else {
+            "Sign in with an account that has the permission to create apps in Intune. After that, you select the app.`n`n" +
+            "The sign-in uses the app Microsoft Graph Command Line Tools from Microsoft. The first time, an administrator may have to approve it for your organization. " +
+            "If your organization does not allow this app, enter your own Entra app in the connection settings."
+        }
     }
     else {
-        $AccountText.Text = "Not set up"
+        $AccountText.Text = "Settings incomplete"
         $AccountDot.Fill = "#FF8A8A8A"
-        $AccountMenuTitle.Text = "No connection set up yet"
-        $AccountMenuDetails.Text = "Set up the connection to continue"
-        $SignInText.Text = "The connection to Intune is not set up yet. Enter the connection settings once, then sign in."
+        $AccountMenuTitle.Text = "Connection settings incomplete"
+        $AccountMenuDetails.Text = "Check the connection settings to continue"
+        $SignInText.Text = "The connection settings are incomplete. Check them, then sign in."
     }
     $SignInMenuItem.Visibility = if ($IsSetUp -and !$IsValid) { "Visible" } else { "Collapsed" }
     $SwitchAccountMenuItem.Visibility = if ($IsSignedIn) { "Visible" } else { "Collapsed" }
@@ -1243,7 +1266,15 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
     $Header = $null
     $Script:SignInError = ""
     try {
-        if ($DifferentAccount) {
+        if (!(Test-OwnEntraApp)) {
+            $Header = if ($Script:Connection -and !$DifferentAccount) {
+                Connect-MicrosoftGraph $Script:Connection.TenantId $Script:Connection.Account
+            }
+            else {
+                Connect-MicrosoftGraph $Script:ConnectionSettings.TenantId
+            }
+        }
+        elseif ($DifferentAccount) {
             #The module always renews the token of the first account it remembers
             Clear-MsalTokenCache
         }
@@ -1251,7 +1282,7 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
             #Get a token with the full lifetime, without asking the user
             $Header = Connect-MSIntuneGraph @Arguments -Refresh
         }
-        if (!$Header) {
+        if (!$Header -and (Test-OwnEntraApp)) {
             #Interactive shows the account selection
             $Interactive = $DifferentAccount -or $Script:AskForAccount -or (Test-IntuneConnection)
             $Header = Connect-MSIntuneGraph @Arguments -Interactive:$Interactive
@@ -1262,7 +1293,7 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
         $Script:SignInError = $_.Exception.Message
     }
     if ($Header.ExpiresOn) {
-        $Script:Connection = @{ Account = $Global:AccessToken.Account.Username; ExpiresOn = $Header.ExpiresOn }
+        $Script:Connection = @{ Account = $Global:AccessToken.Account.Username; TenantId = $Global:AccessTokenTenantID; ExpiresOn = $Header.ExpiresOn }
         $Script:AskForAccount = $false
         if ($AppInfo.ID) {
             Set-UnchangedField $OwnerBox $Script:Connection.Account
@@ -1277,6 +1308,153 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
     Show-ConnectionStatus
     Update-WizardButton
     return [bool]$Header.ExpiresOn
+}
+
+#Sign in with the app from Microsoft and return the header for the Intune module. Throws if it does not work.
+#Microsoft's module needs newer libraries than the Intune module, so it runs in its own process
+function Connect-MicrosoftGraph ($TenantId, $Account) {
+
+    $Folder = Join-Path ([System.IO.Path]::GetTempPath()) "WingetIntunePackager.$([guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $Folder -ErrorAction Stop | Out-Null
+    try {
+        $ScriptFile = Join-Path $Folder "SignIn.ps1"
+        $ResultFile = Join-Path $Folder "Result.xml"
+        $Values = foreach ($Value in $ResultFile, $GraphModuleVersion, $TenantId, $Account) {
+            "'$("$Value".Replace("'", "''"))'"
+        }
+        $Script = "function Get-GraphToken {$((Get-Item Function:Get-GraphToken).Definition)}`nGet-GraphToken $($Values -join ' ')"
+        [System.IO.File]::WriteAllText($ScriptFile, $Script, (New-Object System.Text.UTF8Encoding $true))
+
+        #The sign-in needs a console window as owner, so the window is hidden instead of not created
+        $PowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $Script:SignInProcess = Start-Process $PowerShell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File ""$ScriptFile""" -WindowStyle Hidden -PassThru -ErrorAction Stop
+        Wait-SignInProcess
+        if (!(Test-Path -LiteralPath $ResultFile)) {
+            throw "The sign-in was canceled."
+        }
+        $Result = Import-Clixml -LiteralPath $ResultFile
+    }
+    finally {
+        $Script:SignInProcess = $null
+        Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($Result.Error) {
+        throw $Result.Error
+    }
+
+    #The same variables that Connect-MSIntuneGraph sets
+    $Token = (New-Object System.Net.NetworkCredential "", $Result.Token).Password
+    $Global:AccessToken = [pscustomobject]@{
+        AccessToken = $Token
+        ExpiresOn   = [datetimeoffset]$Result.ExpiresOn
+        Account     = [pscustomobject]@{ Username = $Result.Account }
+    }
+    $Global:AccessTokenTenantID = $Result.TenantId
+    $Global:AuthenticationHeader = @{
+        "Content-Type"  = "application/json"
+        "Authorization" = "Bearer $Token"
+        "ExpiresOn"     = $Result.ExpiresOn
+    }
+    $Global:AuthenticationHeader
+}
+
+#Keep the window responsive but locked until the sign-in process ends
+function Wait-SignInProcess {
+
+    $WingetIntunePackagerForm.Content.IsEnabled = $false
+    try {
+        while (!$Script:SignInProcess.WaitForExit(50)) {
+            $WingetIntunePackagerForm.Dispatcher.Invoke([action] {}, "Background")
+        }
+    }
+    finally {
+        $WingetIntunePackagerForm.Content.IsEnabled = $true
+    }
+}
+
+#The user closes the window during the sign-in
+function Stop-SignInProcess {
+
+    if (!$Script:SignInProcess.HasExited) {
+        $Script:SignInProcess.Kill()
+    }
+}
+
+#Runs in its own Windows PowerShell process, so it cannot use anything else from this script. The result file contains
+#the error or the account and the token, which only the same user can decrypt
+function Get-GraphToken ($ResultFile, $ModuleVersion, $TenantId, $Account) {
+
+    $ErrorActionPreference = "Stop"
+    $ProgressPreference = "SilentlyContinue"
+    $Result = @{ Error = "" }
+    #The module remembers the last account of the user here. Restore it, so that Connect-MgGraph outside of this tool does not change
+    $RecordFile = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".mg\mg.authrecord.json"
+    $Record = $null
+    try {
+        #Windows can block the documents folder, where modules of the user usually are, so the tool has its own folder
+        $ModuleFolder = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "WingetIntunePackager\Modules"
+        #PowerShell 7 passes on its own module paths
+        $env:PSModulePath = @(
+            $ModuleFolder
+            Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Modules"
+            [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
+        ) -join ";"
+        if (!(Get-Module "Microsoft.Graph.Authentication" -ListAvailable | Where-Object { $_.Version -ge [version]$ModuleVersion })) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            #These functions do not see $ErrorActionPreference
+            try {
+                New-Item -ItemType Directory -Path $ModuleFolder -Force | Out-Null
+                Install-PackageProvider "NuGet" -MinimumVersion "2.8.5.201" -Scope CurrentUser -Force -ErrorAction Stop | Out-Null
+                Save-Module "Microsoft.Graph.Authentication" -Path $ModuleFolder -MinimumVersion $ModuleVersion -Repository "PSGallery" -Force -ErrorAction Stop
+            }
+            catch {
+                throw "The module Microsoft.Graph.Authentication could not be installed in $ModuleFolder.`n$($_.Exception.GetBaseException().Message)"
+            }
+        }
+        Import-Module "Microsoft.Graph.Authentication" -MinimumVersion $ModuleVersion
+
+        if (Test-Path -LiteralPath $RecordFile) {
+            $Record = [System.IO.File]::ReadAllBytes($RecordFile)
+            Remove-Item -LiteralPath $RecordFile -Force
+        }
+        $Arguments = @{
+            Scopes       = "DeviceManagementApps.ReadWrite.All"
+            TenantId     = if ($TenantId) { $TenantId } else { "organizations" }
+            ContextScope = "Process"
+            NoWelcome    = $true
+        }
+        if ($Account) {
+            $Arguments.LoginHint = $Account
+        }
+        Connect-MgGraph @Arguments -WarningAction SilentlyContinue
+
+        #The module does not return the token, but every response contains the request with its header. The status does not matter
+        $Response = Invoke-MgGraphRequest -Uri 'https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps?$top=1&$select=id' -OutputType HttpResponseMessage -SkipHttpErrorCheck
+        $Token = $Response.RequestMessage.Headers.Authorization.Parameter
+        if (!$Token) {
+            throw "The Microsoft Graph module did not return a token."
+        }
+        $Payload = $Token.Split(".")[1].Replace("-", "+").Replace("_", "/")
+        $Payload = $Payload.PadRight([Math]::Ceiling($Payload.Length / 4) * 4, "=")
+        $Claims = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload)) | ConvertFrom-Json
+        $Context = Get-MgContext
+        $Result.Account = $Context.Account
+        $Result.TenantId = $Context.TenantId
+        $Result.ExpiresOn = [datetimeoffset]::FromUnixTimeSeconds($Claims.exp).UtcDateTime
+        $Result.Token = ConvertTo-SecureString $Token -AsPlainText -Force
+    }
+    catch {
+        $Result.Error = $_.Exception.GetBaseException().Message
+    }
+    finally {
+        if ($Record) {
+            [System.IO.File]::WriteAllBytes($RecordFile, $Record)
+        }
+        elseif ($Arguments) {
+            Remove-Item -LiteralPath $RecordFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+    [pscustomobject]$Result | Export-Clixml -LiteralPath $ResultFile
 }
 
 #Forget the account and the token. The wizard can only be used again after a new sign-in
@@ -1453,16 +1631,16 @@ function Test-ConnectionSettings ($Settings) {
 
     $Guid = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
     $Errors = @{}
+    #Both are optional, but an own Entra app is only found in its tenant
     if (!$Settings.TenantId) {
-        $Errors.TenantId = "Enter the tenant ID."
+        if ($Settings.ClientId) {
+            $Errors.TenantId = "Enter the tenant ID of your Entra app."
+        }
     }
     elseif ($Settings.TenantId -notmatch $Guid -and $Settings.TenantId -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') {
         $Errors.TenantId = "This is not a tenant ID. Enter the ID or a domain like contoso.onmicrosoft.com."
     }
-    if (!$Settings.ClientId) {
-        $Errors.ClientId = "Enter the client ID."
-    }
-    elseif ($Settings.ClientId -notmatch $Guid) {
+    if ($Settings.ClientId -and $Settings.ClientId -notmatch $Guid) {
         $Errors.ClientId = "This is not a client ID. It looks like 00000000-0000-0000-0000-000000000000."
     }
     if ($Settings.RedirectUri -notmatch '^[a-z][a-z0-9+.-]*://[^\s\\]+$') {
@@ -1482,6 +1660,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
             <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
                 <TextBlock Name="MessageText" TextWrapping="Wrap"/>
             </Border>
+            <TextBlock Text="You only need these settings to sign in with your own Entra app. Leave the tenant ID and the client ID empty to use the app from Microsoft." TextWrapping="Wrap" Margin="0,0,0,12"/>
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right"><Hyperlink Name="TenantHelpLink">Where do I find this?</Hyperlink></TextBlock>
                 <TextBlock Text="Tenant ID"/>
