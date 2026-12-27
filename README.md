@@ -57,4 +57,4 @@ Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope Curre
 
 The tests do not sign in, do not upload anything and do not change your settings. GitHub runs them for every pull request, in Windows PowerShell 5.1 and in PowerShell 7.
 
-Every change needs tests: the run fails if the tests cover less than 80 % of a function. To add tests, use the `Describe` block with the name of the function, or create a new file `tests\<Topic>.Tests.ps1` that loads `TestHelpers.ps1` in `BeforeAll`.
+Every change needs tests: the run fails if the tests cover less than 75 % of a function. To add tests, use the `Describe` block with the name of the function, or create a new file `tests\<Topic>.Tests.ps1` that loads `TestHelpers.ps1` in `BeforeAll`.

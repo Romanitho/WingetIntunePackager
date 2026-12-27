@@ -10,8 +10,8 @@ Describe "New-ConnectionSettings" {
         $Settings.RedirectUri | Should -BeExactly "http://localhost"
     }
 
-    It "uses the default redirect URI if it is empty" -ForEach @($null, "", "  ") {
-        (New-ConnectionSettings "tenant" "client" $_).RedirectUri | Should -BeExactly $DefaultRedirectUri
+    It "uses the default redirect URI if it is '<Value>'" -ForEach @{ Value = $null }, @{ Value = "" }, @{ Value = "  " } {
+        (New-ConnectionSettings "tenant" "client" $Value).RedirectUri | Should -BeExactly $DefaultRedirectUri
     }
 
     It "returns empty strings without arguments" {
@@ -34,6 +34,13 @@ Describe "Get-ConfigFile" {
         $Files[0] | Should -Be $SavedConfigFile
         $Files[1] | Should -Be (Join-Path (Split-Path -Parent (Get-Command Get-ConfigFile).ScriptBlock.File) "config.env")
         $Files[2] | Should -Be (Join-Path $TestDrive "config.env")
+    }
+
+    It "uses the folder of the EXE if there is no script folder" {
+        #A script block without a file has no $PSScriptRoot, like the compiled EXE
+        $InExe = [scriptblock]::Create((Get-Command Get-ConfigFile).Definition)
+        $ExeFolder = Split-Path -Parent ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+        @(& $InExe)[1] | Should -Be (Join-Path $ExeFolder "config.env")
     }
 }
 

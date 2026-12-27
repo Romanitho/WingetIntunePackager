@@ -3,6 +3,9 @@
 #Load the functions and variables of the app without starting it
 . (& "$PSScriptRoot\Get-TestableScript.ps1")
 
+#The app loads these assemblies when it opens its first window
+Add-Type -AssemblyName PresentationCore, WindowsBase
+
 #Never touch the real settings and temp files of the user
 $Script:SavedConfigFile = Join-Path $TestDrive "AppData\config.env"
 $Script:Location = Join-Path $TestDrive "Location"

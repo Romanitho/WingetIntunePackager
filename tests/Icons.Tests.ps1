@@ -151,7 +151,7 @@ Describe "Get-ImageFromUrl" {
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq "https://example.com/icon.png" }
     }
 
-    It "rejects <_>" -ForEach "", "icon.png", "file:///C:/icon.png", "ftp://example.com/icon.png" {
+    It "rejects '<_>'" -ForEach "", "icon.png", "file:///C:/icon.png", "ftp://example.com/icon.png" {
         { Get-ImageFromUrl $_ } | Should -Throw "Please enter a valid http or https URL."
         Should -Invoke Invoke-WebRequest -Times 0
     }
