@@ -1212,10 +1212,10 @@ function Show-ConnectionStatus {
         $AccountMenuTitle.Text = "Not signed in"
         $AccountMenuDetails.Text = "Sign in to continue"
         $SignInText.Text = if (Test-OwnEntraApp) {
-            "Sign in with an account that may create apps in Intune. After that, you select the app."
+            "Sign in with an account that has the permission to create apps in Intune. After that, you select the app."
         }
         else {
-            "Sign in with an account that may create apps in Intune. After that, you select the app.`n`n" +
+            "Sign in with an account that has the permission to create apps in Intune. After that, you select the app.`n`n" +
             "The sign-in uses the app Microsoft Graph Command Line Tools from Microsoft. The first time, an administrator may have to approve it for your organization. " +
             "If your organization does not allow this app, enter your own Entra app in the connection settings."
         }
@@ -1391,15 +1391,25 @@ function Get-GraphToken ($ResultFile, $ModuleVersion, $TenantId, $Account) {
     $RecordFile = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".mg\mg.authrecord.json"
     $Record = $null
     try {
+        #Windows can block the documents folder, where modules of the user usually are, so the tool has its own folder
+        $ModuleFolder = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "WingetIntunePackager\Modules"
         #PowerShell 7 passes on its own module paths
         $env:PSModulePath = @(
+            $ModuleFolder
             Join-Path ([Environment]::GetFolderPath("MyDocuments")) "WindowsPowerShell\Modules"
             [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
         ) -join ";"
         if (!(Get-Module "Microsoft.Graph.Authentication" -ListAvailable | Where-Object { $_.Version -ge [version]$ModuleVersion })) {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Install-PackageProvider "NuGet" -MinimumVersion "2.8.5.201" -Scope CurrentUser -Force | Out-Null
-            Install-Module "Microsoft.Graph.Authentication" -MinimumVersion $ModuleVersion -Repository "PSGallery" -Scope CurrentUser -Force -AllowClobber
+            #These functions do not see $ErrorActionPreference
+            try {
+                New-Item -ItemType Directory -Path $ModuleFolder -Force | Out-Null
+                Install-PackageProvider "NuGet" -MinimumVersion "2.8.5.201" -Scope CurrentUser -Force -ErrorAction Stop | Out-Null
+                Save-Module "Microsoft.Graph.Authentication" -Path $ModuleFolder -MinimumVersion $ModuleVersion -Repository "PSGallery" -Force -ErrorAction Stop
+            }
+            catch {
+                throw "The module Microsoft.Graph.Authentication could not be installed in $ModuleFolder.`n$($_.Exception.GetBaseException().Message)"
+            }
         }
         Import-Module "Microsoft.Graph.Authentication" -MinimumVersion $ModuleVersion
 

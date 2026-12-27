@@ -257,7 +257,9 @@ Describe "Connection" {
             $Installed = [pscustomobject]@{ Version = [version]"2.42.0" }
             Mock Get-Module { $Installed }
             Mock Install-PackageProvider {}
-            Mock Install-Module {}
+            Mock New-Item {}
+            #The module PowerShellGet does not see $ErrorActionPreference, so an error only stops with -ErrorAction
+            Mock Save-Module {}
             Mock Import-Module {}
             Mock Connect-MgGraph {}
             Mock Get-MgContext { [pscustomobject]@{ Account = "admin@contoso.com"; TenantId = "contoso-id" } }
@@ -282,7 +284,7 @@ Describe "Connection" {
             $Result.ExpiresOn | Should -Be ([datetimeoffset]::FromUnixTimeSeconds($Expiry).UtcDateTime)
             (New-Object System.Net.NetworkCredential "", $Result.Token).Password | Should -Be "header.$Payload.signature"
             Get-Content $ResultFile -Raw | Should -Not -BeLike "*$Payload*"
-            Should -Invoke Install-Module -Times 0
+            Should -Invoke Save-Module -Times 0
             Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter {
                 $TenantId -eq "organizations" -and !$LoginHint -and $ContextScope -eq "Process" -and $Scopes -eq "DeviceManagementApps.ReadWrite.All"
             }
@@ -293,10 +295,20 @@ Describe "Connection" {
             Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $TenantId -eq "contoso.com" -and $LoginHint -eq "admin@contoso.com" }
         }
 
-        It "installs the module for the user if it is missing or too old" {
+        It "installs the module in the folder of the tool if it is missing or too old" {
             $Installed.Version = [version]"2.30.0"
             Get-GraphToken $ResultFile "2.39.0"
-            Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $MinimumVersion -eq "2.39.0" -and $Scope -eq "CurrentUser" }
+            $Folder = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "WingetIntunePackager\Modules"
+            $env:PSModulePath.Split(";")[0] | Should -Be $Folder
+            Should -Invoke Save-Module -Times 1 -Exactly -ParameterFilter { $MinimumVersion -eq "2.39.0" -and $Path -eq $Folder -and $ErrorAction -eq "Stop" }
+        }
+
+        It "saves the reason if the module cannot be installed, and does not sign in" {
+            $Installed.Version = [version]"2.30.0"
+            Mock Save-Module { throw "Access denied" }
+            Get-GraphToken $ResultFile "2.39.0"
+            (Import-Clixml $ResultFile).Error | Should -BeLike "The module Microsoft.Graph.Authentication could not be installed in *Modules.`nAccess denied"
+            Should -Invoke Connect-MgGraph -Times 0
         }
 
         It "saves the reason if the sign-in fails" {

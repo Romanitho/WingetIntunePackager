@@ -29,10 +29,10 @@ The tool runs on Windows only, in Windows PowerShell 5.1 or in PowerShell 7. mac
 
 ## Sign-in
 
-By default, you sign in with the app *Microsoft Graph Command Line Tools* (client ID `14d82eec-204b-4c2f-b7e8-296a70dab67e`), which Microsoft provides in every organization. The tool uses Microsoft's PowerShell module `Microsoft.Graph.Authentication` for this and installs it for your user account at the first sign-in.
+By default, you sign in with the app *Microsoft Graph Command Line Tools* (client ID `14d82eec-204b-4c2f-b7e8-296a70dab67e`), which Microsoft provides in every organization. The tool uses Microsoft's PowerShell module `Microsoft.Graph.Authentication` for this and installs it at the first sign-in, in `%LOCALAPPDATA%\WingetIntunePackager\Modules`. If a suitable version (2.39.0 or later) is already installed, the tool uses that one.
 
 - The tool requests the delegated permission `DeviceManagementApps.ReadWrite.All`. An administrator, at least a *Cloud Application Administrator*, has to approve it once. If you are one, the sign-in window asks you. You can approve it only for yourself or for the whole organization.
-- The app only gets the rights that your account has in Intune.
+- The app only gets the permissions that your account has in Intune.
 - The approval applies to the app, not to this tool. Other tools that use the same app, such as Microsoft Graph PowerShell, then have the permission too, and the tool also gets permissions that were approved for the app before.
 
 If your organization blocks this app or you want to keep the permissions separate, use your own Entra app.
