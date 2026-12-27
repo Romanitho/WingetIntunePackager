@@ -184,7 +184,7 @@ Describe "Connection" {
             $Global:AccessToken.Account.Username | Should -Be "admin@contoso.com"
             $Global:AccessToken.ExpiresOn.ToUniversalTime().UtcDateTime | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(50))
             $Global:AccessTokenTenantID | Should -Be "contoso-id"
-            $Started.Script | Should -BeLike "*'$GraphModuleVersion' 'contoso.com' 'o''neil@contoso.com'"
+            $Started.Script | Should -BeLike "*'$GraphModuleVersion' 'DeviceManagementApps.ReadWrite.All' 'contoso.com' 'o''neil@contoso.com'"
             { [scriptblock]::Create($Started.Script) } | Should -Not -Throw
             Split-Path -Parent $Started.File | Should -Not -Exist
             $Script:SignInProcess | Should -BeNullOrEmpty
@@ -203,6 +203,24 @@ Describe "Connection" {
         }
     }
 
+    Describe "Get-MicrosoftGraphToken" {
+        It "locks the given window, returns the token and does not change the sign-in of the wizard" {
+            $Started = @{}
+            Mock Start-Process {
+                $Started.File = [regex]::Match("$ArgumentList", '-File "(.+)"').Groups[1].Value
+                $Started.Script = Get-Content -LiteralPath $Started.File -Raw
+                [pscustomobject]@{ Id = 1 }
+            }
+            Mock Wait-SignInProcess {
+                [pscustomobject]@{ Error = ""; Account = "admin@contoso.com" } | Export-Clixml (Join-Path (Split-Path -Parent $Started.File) "Result.xml")
+            }
+            (Get-MicrosoftGraphToken "Application.Read.All Directory.Read.All" "" "" "dialog").Account | Should -Be "admin@contoso.com"
+            $Started.Script | Should -BeLike "*'$GraphModuleVersion' 'Application.Read.All Directory.Read.All' '' ''"
+            Should -Invoke Wait-SignInProcess -Times 1 -Exactly -ParameterFilter { $Window -eq "dialog" }
+            $Global:AuthenticationHeader | Should -BeNullOrEmpty
+        }
+    }
+
     Describe "Wait-SignInProcess" {
         It "locks the window until the process ends" {
             Invoke-WithWizard {
@@ -214,7 +232,7 @@ Describe "Connection" {
                     $this.Waits -gt 2
                 }
                 try {
-                    Wait-SignInProcess
+                    Wait-SignInProcess $WingetIntunePackagerForm
                     $SignInProcess.Waits | Should -Be 3
                     $Locked | Should -BeTrue
                     $WingetIntunePackagerForm.Content.IsEnabled | Should -BeTrue
@@ -276,7 +294,7 @@ Describe "Connection" {
         }
 
         It "signs in to any organization and saves the encrypted token" {
-            Get-GraphToken $ResultFile "2.39.0" "" ""
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All" "" ""
             $Result = Import-Clixml $ResultFile
             $Result.Error | Should -BeNullOrEmpty
             $Result.Account | Should -Be "admin@contoso.com"
@@ -290,14 +308,19 @@ Describe "Connection" {
             }
         }
 
+        It "requests several permissions" {
+            Get-GraphToken $ResultFile "2.39.0" "Application.Read.All Directory.Read.All"
+            Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { @($Scopes).Count -eq 2 -and $Scopes[1] -eq "Directory.Read.All" }
+        }
+
         It "uses the tenant and the account" {
-            Get-GraphToken $ResultFile "2.39.0" "contoso.com" "admin@contoso.com"
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All" "contoso.com" "admin@contoso.com"
             Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $TenantId -eq "contoso.com" -and $LoginHint -eq "admin@contoso.com" }
         }
 
         It "installs the module in the folder of the tool if it is missing or too old" {
             $Installed.Version = [version]"2.30.0"
-            Get-GraphToken $ResultFile "2.39.0"
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All"
             $Folder = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "WingetIntunePackager\Modules"
             #PowerShell 7 can add its own folders in front. The app itself always uses Windows PowerShell here
             $env:PSModulePath.Split(";") | Should -Contain $Folder
@@ -307,20 +330,20 @@ Describe "Connection" {
         It "saves the reason if the module cannot be installed, and does not sign in" {
             $Installed.Version = [version]"2.30.0"
             Mock Save-Module { throw "Access denied" }
-            Get-GraphToken $ResultFile "2.39.0"
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All"
             (Import-Clixml $ResultFile).Error | Should -BeLike "The module Microsoft.Graph.Authentication could not be installed in *Modules.`nAccess denied"
             Should -Invoke Connect-MgGraph -Times 0
         }
 
         It "saves the reason if the sign-in fails" {
             Mock Connect-MgGraph { throw "User canceled authentication." }
-            Get-GraphToken $ResultFile "2.39.0"
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All"
             (Import-Clixml $ResultFile).Error | Should -Be "User canceled authentication."
         }
 
         It "reports a missing token" {
             Mock Invoke-MgGraphRequest {}
-            Get-GraphToken $ResultFile "2.39.0"
+            Get-GraphToken $ResultFile "2.39.0" "DeviceManagementApps.ReadWrite.All"
             (Import-Clixml $ResultFile).Error | Should -Be "The Microsoft Graph module did not return a token."
         }
     }

@@ -22,7 +22,7 @@ if ($PSVersionTable.PSEdition -eq "Desktop" -and $env:PSModulePath -match '\\Pow
 ### APP INFO ###
 
 #Winget Intune Packager version
-$Script:WingetIntunePackager = "1.2.3"
+$Script:WingetIntunePackager = "2.0.0"
 #Winget-Install Github Link
 $Script:WIGithubLink = "https://github.com/Romanitho/Winget-Install/archive/refs/tags/v1.11.3.zip"
 #Winget Intune Packager Icon Base64
@@ -34,6 +34,9 @@ $Script:SavedConfigFile = Join-Path ([Environment]::GetFolderPath("ApplicationDa
 $Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient"
 #Microsoft's module for the sign-in without an own Entra app. Older versions cannot select an account
 $Script:GraphModuleVersion = "2.39.0"
+#Delegated permission that the tool needs in Microsoft Graph
+$Script:IntunePermission = "DeviceManagementApps.ReadWrite.All"
+$Script:IntunePermissionId = "7b3f05d5-f68c-4b8d-8c59-a2ecd12f24af"
 #Icon database, shared by all background tasks so that it is downloaded only once
 $Script:IconCache = [hashtable]::Synchronized(@{})
 #Windows releases for the requirements, with the value that Intune uses
@@ -60,6 +63,7 @@ $Script:BackgroundFunctions = @(
     "Invoke-Winget", "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestRequirement", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
     "ConvertTo-Image", "Get-ImageFromUrl", "Save-AppIcon"
     "Get-GithubRepository", "New-IntuneWinFile", "New-WingetInstallPackage", "Set-IntuneToken", "New-IntuneApp", "Set-IntuneAppArchitecture"
+    "Invoke-EntraRequest", "Test-EntraApp", "Get-EntraApp", "New-EntraApp"
 )
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
@@ -1217,7 +1221,7 @@ function Show-ConnectionStatus {
         else {
             "Sign in with an account that has the permission to create apps in Intune. After that, you select the app.`n`n" +
             "The sign-in uses the app Microsoft Graph Command Line Tools from Microsoft. The first time, an administrator may have to approve it for your organization. " +
-            "If your organization does not allow this app, enter your own Entra app in the connection settings."
+            "If your organization does not allow this app, use your own Entra app. You can select or create it in the connection settings."
         }
     }
     else {
@@ -1310,37 +1314,10 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
     return [bool]$Header.ExpiresOn
 }
 
-#Sign in with the app from Microsoft and return the header for the Intune module. Throws if it does not work.
-#Microsoft's module needs newer libraries than the Intune module, so it runs in its own process
+#Sign in with the app from Microsoft and return the header for the Intune module. Throws if it does not work
 function Connect-MicrosoftGraph ($TenantId, $Account) {
 
-    $Folder = Join-Path ([System.IO.Path]::GetTempPath()) "WingetIntunePackager.$([guid]::NewGuid())"
-    New-Item -ItemType Directory -Path $Folder -ErrorAction Stop | Out-Null
-    try {
-        $ScriptFile = Join-Path $Folder "SignIn.ps1"
-        $ResultFile = Join-Path $Folder "Result.xml"
-        $Values = foreach ($Value in $ResultFile, $GraphModuleVersion, $TenantId, $Account) {
-            "'$("$Value".Replace("'", "''"))'"
-        }
-        $Script = "function Get-GraphToken {$((Get-Item Function:Get-GraphToken).Definition)}`nGet-GraphToken $($Values -join ' ')"
-        [System.IO.File]::WriteAllText($ScriptFile, $Script, (New-Object System.Text.UTF8Encoding $true))
-
-        #The sign-in needs a console window as owner, so the window is hidden instead of not created
-        $PowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-        $Script:SignInProcess = Start-Process $PowerShell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File ""$ScriptFile""" -WindowStyle Hidden -PassThru -ErrorAction Stop
-        Wait-SignInProcess
-        if (!(Test-Path -LiteralPath $ResultFile)) {
-            throw "The sign-in was canceled."
-        }
-        $Result = Import-Clixml -LiteralPath $ResultFile
-    }
-    finally {
-        $Script:SignInProcess = $null
-        Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    if ($Result.Error) {
-        throw $Result.Error
-    }
+    $Result = Get-MicrosoftGraphToken $IntunePermission $TenantId $Account
 
     #The same variables that Connect-MSIntuneGraph sets
     $Token = (New-Object System.Net.NetworkCredential "", $Result.Token).Password
@@ -1358,17 +1335,52 @@ function Connect-MicrosoftGraph ($TenantId, $Account) {
     $Global:AuthenticationHeader
 }
 
-#Keep the window responsive but locked until the sign-in process ends
-function Wait-SignInProcess {
+#Sign in with the app from Microsoft and return the account, the tenant and the token as secure string. Scopes are separated
+#by spaces. Window is locked until the sign-in ends. Throws if it does not work.
+#Microsoft's module needs newer libraries than the Intune module, so it runs in its own process
+function Get-MicrosoftGraphToken ($Scopes, $TenantId, $Account, $Window = $WingetIntunePackagerForm) {
 
-    $WingetIntunePackagerForm.Content.IsEnabled = $false
+    $Folder = Join-Path ([System.IO.Path]::GetTempPath()) "WingetIntunePackager.$([guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $Folder -ErrorAction Stop | Out-Null
+    try {
+        $ScriptFile = Join-Path $Folder "SignIn.ps1"
+        $ResultFile = Join-Path $Folder "Result.xml"
+        $Values = foreach ($Value in $ResultFile, $GraphModuleVersion, $Scopes, $TenantId, $Account) {
+            "'$("$Value".Replace("'", "''"))'"
+        }
+        $Script = "function Get-GraphToken {$((Get-Item Function:Get-GraphToken).Definition)}`nGet-GraphToken $($Values -join ' ')"
+        [System.IO.File]::WriteAllText($ScriptFile, $Script, (New-Object System.Text.UTF8Encoding $true))
+
+        #The sign-in needs a console window as owner, so the window is hidden instead of not created
+        $PowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $Script:SignInProcess = Start-Process $PowerShell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File ""$ScriptFile""" -WindowStyle Hidden -PassThru -ErrorAction Stop
+        Wait-SignInProcess $Window
+        if (!(Test-Path -LiteralPath $ResultFile)) {
+            throw "The sign-in was canceled."
+        }
+        $Result = Import-Clixml -LiteralPath $ResultFile
+    }
+    finally {
+        $Script:SignInProcess = $null
+        Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($Result.Error) {
+        throw $Result.Error
+    }
+    $Result
+}
+
+#Keep the window responsive but locked until the sign-in process ends
+function Wait-SignInProcess ($Window) {
+
+    $Window.Content.IsEnabled = $false
     try {
         while (!$Script:SignInProcess.WaitForExit(50)) {
-            $WingetIntunePackagerForm.Dispatcher.Invoke([action] {}, "Background")
+            $Window.Dispatcher.Invoke([action] {}, "Background")
         }
     }
     finally {
-        $WingetIntunePackagerForm.Content.IsEnabled = $true
+        $Window.Content.IsEnabled = $true
     }
 }
 
@@ -1382,7 +1394,7 @@ function Stop-SignInProcess {
 
 #Runs in its own Windows PowerShell process, so it cannot use anything else from this script. The result file contains
 #the error or the account and the token, which only the same user can decrypt
-function Get-GraphToken ($ResultFile, $ModuleVersion, $TenantId, $Account) {
+function Get-GraphToken ($ResultFile, $ModuleVersion, $Scopes, $TenantId, $Account) {
 
     $ErrorActionPreference = "Stop"
     $ProgressPreference = "SilentlyContinue"
@@ -1418,7 +1430,7 @@ function Get-GraphToken ($ResultFile, $ModuleVersion, $TenantId, $Account) {
             Remove-Item -LiteralPath $RecordFile -Force
         }
         $Arguments = @{
-            Scopes       = "DeviceManagementApps.ReadWrite.All"
+            Scopes       = $Scopes.Split(" ")
             TenantId     = if ($TenantId) { $TenantId } else { "organizations" }
             ContextScope = "Process"
             NoWelcome    = $true
@@ -1517,7 +1529,7 @@ function Start-BackgroundTask ($Name, [scriptblock]$ScriptBlock, [hashtable]$Par
         $SessionState.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry $Function, $Definition))
     }
     $Variables = @{ ProgressPreference = "SilentlyContinue" }
-    foreach ($Variable in "Winget", "Location", "WingetIntunePackager", "IconDatabaseUrl", "IconCache", "WIGithubLink", "IntuneWin32AppVers") {
+    foreach ($Variable in "Winget", "Location", "WingetIntunePackager", "IconDatabaseUrl", "IconCache", "WIGithubLink", "IntuneWin32AppVers", "DefaultRedirectUri", "IntunePermission", "IntunePermissionId") {
         $Variables[$Variable] = Get-Variable $Variable -ValueOnly
     }
     foreach ($Variable in $Variables.Keys) {
@@ -1661,6 +1673,10 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
                 <TextBlock Name="MessageText" TextWrapping="Wrap"/>
             </Border>
             <TextBlock Text="You only need these settings to sign in with your own Entra app. Leave the tenant ID and the client ID empty to use the app from Microsoft." TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                <Button Name="EntraAppButton" Content="Select or create an app..." Width="170" Height="24"/>
+                <TextBlock Text="Fills in the values below." VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </StackPanel>
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right"><Hyperlink Name="TenantHelpLink">Where do I find this?</Hyperlink></TextBlock>
                 <TextBlock Text="Tenant ID"/>
@@ -1676,6 +1692,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
             </DockPanel>
             <TextBox Name="RedirectUriBox" AutomationProperties.Name="Redirect URI" Height="24" Margin="0,4,0,0" VerticalContentAlignment="Center"/>
             <TextBlock Name="RedirectUriError" Foreground="#FFA4262C" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+            <TextBlock Name="ApprovalText" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed">An administrator has to approve your app once for the organization: <Hyperlink Name="ApprovalLink">Open approval page</Hyperlink> or <Hyperlink Name="CopyApprovalLink">copy the link</Hyperlink> to pass it on.</TextBlock>
             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                 <Button Name="ReloadButton" Content="Reload config" Width="100" Height="24"/>
                 <TextBlock Text="Reads the values from config.env again." VerticalAlignment="Center" Margin="12,0,0,0"/>
@@ -1709,6 +1726,15 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
         }
     }
 
+    $GetEntered = {
+        #Do not use New-ConnectionSettings here, because it replaces an empty redirect URI
+        $Entered = [pscustomobject]@{}
+        foreach ($Field in $Fields) {
+            $Entered | Add-Member -NotePropertyName $Field -NotePropertyValue $Dialog.FindName("${Field}Box").Text.Trim()
+        }
+        $Entered
+    }
+
     #Each text box keeps its error text block in Tag. The error disappears when the value changes
     foreach ($Field in $Fields) {
         $Box = $Dialog.FindName("${Field}Box")
@@ -1716,6 +1742,9 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
         $Box.add_TextChanged({
                 $this.Tag.Visibility = "Collapsed"
                 $this.ClearValue([System.Windows.Controls.Control]::BorderBrushProperty)
+                $Entered = & $GetEntered
+                $CanApprove = $Entered.ClientId -and !(Test-ConnectionSettings $Entered).Count
+                $Dialog.FindName("ApprovalText").Visibility = if ($CanApprove) { "Visible" } else { "Collapsed" }
             })
     }
 
@@ -1724,6 +1753,34 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
         })
     $Dialog.FindName("DefaultUriLink").add_Click({
             $Dialog.FindName("RedirectUriBox").Text = $DefaultRedirectUri
+        })
+    $Dialog.FindName("EntraAppButton").add_Click({
+            #An invalid tenant ID would only make the sign-in fail
+            $Tenant = New-ConnectionSettings $Dialog.FindName("TenantIdBox").Text
+            if ((Test-ConnectionSettings $Tenant).Count) {
+                $Tenant.TenantId = ""
+            }
+            $App = Show-EntraAppSelection $Dialog $Tenant.TenantId
+            if ($App) {
+                & $ShowSettings $App
+                $Text = if ($App.IsNew) {
+                    "The app $($App.Name) was created in Entra. Wait about a minute until it is available everywhere, then select Save and sign in."
+                }
+                else {
+                    "You selected the app $($App.Name). Select Save, then sign in."
+                }
+                if (!$App.IsApproved) {
+                    $Text += "`nIf you are an administrator, you can approve the app when you sign in. Otherwise, pass on the link to the approval page below."
+                }
+                & $ShowMessage $Text "Info"
+            }
+        })
+    $Dialog.FindName("ApprovalLink").add_Click({
+            Open-Url (Get-ApprovalUrl (& $GetEntered))
+        })
+    $Dialog.FindName("CopyApprovalLink").add_Click({
+            Set-Clipboard -Value (Get-ApprovalUrl (& $GetEntered))
+            & $ShowMessage "The link to the approval page was copied." "Info"
         })
     $Dialog.FindName("ReloadButton").add_Click({
             try {
@@ -1741,11 +1798,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
             }
         })
     $Dialog.FindName("SaveButton").add_Click({
-            #Do not use New-ConnectionSettings here, because it replaces an empty redirect URI
-            $Entered = [pscustomobject]@{}
-            foreach ($Field in $Fields) {
-                $Entered | Add-Member -NotePropertyName $Field -NotePropertyValue $Dialog.FindName("${Field}Box").Text.Trim()
-            }
+            $Entered = & $GetEntered
             $Errors = Test-ConnectionSettings $Entered
             if ($Errors.Count) {
                 & $ShowMessage
@@ -1776,6 +1829,343 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
     }
     $Dialog.FindName("TenantIdBox").Focus() | Out-Null
     $Dialog.ShowDialog() | Out-Null
+    $State.Result
+}
+
+### OWN ENTRA APP ###
+
+#Page from Microsoft where an administrator approves the permissions of the app for the whole organization
+function Get-ApprovalUrl ($Settings) {
+
+    "https://login.microsoftonline.com/$($Settings.TenantId)/v2.0/adminconsent?client_id=$($Settings.ClientId)" +
+    "&scope=$([uri]::EscapeDataString("https://graph.microsoft.com/.default"))&redirect_uri=$([uri]::EscapeDataString($Settings.RedirectUri))"
+}
+
+#Send a request to Microsoft Graph. Throws the message from Entra if it fails
+function Invoke-EntraRequest ([securestring]$Token, $Uri, $Body) {
+
+    if ($Uri -notlike "https://*") {
+        $Uri = "https://graph.microsoft.com/v1.0/$Uri"
+    }
+    $PlainToken = (New-Object System.Net.NetworkCredential "", $Token).Password
+    $Request = @{
+        Uri         = $Uri
+        Headers     = @{ Authorization = "Bearer $PlainToken" }
+        ErrorAction = "Stop"
+    }
+    if ($Body) {
+        $Request.Method = "Post"
+        $Request.ContentType = "application/json"
+        #Windows PowerShell does not send text as UTF-8
+        $Request.Body = [System.Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 5))
+    }
+    try {
+        Invoke-RestMethod @Request
+    }
+    catch {
+        $ErrorText = $_.Exception.Message
+        try {
+            $Details = ($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction Stop).error.message
+        }
+        catch {
+            $Details = $null
+        }
+        if ($Details) {
+            $ErrorText = $Details
+        }
+        throw $ErrorText
+    }
+}
+
+#Returns what an app registration needs so that the tool can use it, or nothing if it is suitable
+function Test-EntraApp ($App) {
+
+    if ($App.signInAudience -ne "AzureADMyOrg") {
+        "It has to be a single tenant app."
+    }
+    if (!($App.publicClient.redirectUris | Where-Object { $_ -in $DefaultRedirectUri, "http://localhost" })) {
+        "The redirect URI $DefaultRedirectUri is missing (platform: mobile and desktop applications)."
+    }
+    $Permissions = $App.requiredResourceAccess | Where-Object { $_.resourceAppId -eq "00000003-0000-0000-c000-000000000000" } | ForEach-Object { $_.resourceAccess }
+    if (!($Permissions | Where-Object { $_.id -eq $IntunePermissionId -and $_.type -eq "Scope" })) {
+        "The delegated permission $IntunePermission is missing."
+    }
+}
+
+#List the apps that the tool can use, then the apps that need exactly one change. Does not change anything
+function Get-EntraApp ([securestring]$Token) {
+
+    $Uri = 'applications?$select=appId,displayName,signInAudience,publicClient,requiredResourceAccess&$top=999'
+    $Apps = while ($Uri) {
+        $Page = Invoke-EntraRequest $Token $Uri
+        $Page.value
+        $Uri = $Page.'@odata.nextLink'
+    }
+    $Found = foreach ($App in $Apps) {
+        $Missing = @(Test-EntraApp $App)
+        if ($Missing.Count -gt 1) {
+            continue
+        }
+        $IsApproved = $false
+        $Status = "$Missing"
+        if (!$Missing) {
+            $Status = "Suitable. An administrator still has to approve it."
+            try {
+                #An app without service principal has never been used or approved
+                $Principal = (Invoke-EntraRequest $Token "servicePrincipals?`$filter=appId%20eq%20'$($App.appId)'&`$select=id,accountEnabled").value | Select-Object -First 1
+                if ($Principal) {
+                    $Grants = (Invoke-EntraRequest $Token "oauth2PermissionGrants?`$filter=clientId%20eq%20'$($Principal.id)'").value
+                    $IsApproved = [bool]($Grants | Where-Object { $_.consentType -eq "AllPrincipals" -and $_.scope -and $_.scope.Trim().Split(" ") -contains $IntunePermission })
+                }
+                if ($Principal.accountEnabled -eq $false) {
+                    $Missing = @("The sign-in is turned off for this app.")
+                    $Status = "$Missing"
+                }
+                elseif ($IsApproved) {
+                    $Status = "Suitable and approved for the organization."
+                }
+            }
+            catch {
+                $Status = "Suitable. The tool could not check whether an administrator has approved it."
+            }
+        }
+        [pscustomobject]@{
+            Name        = $App.displayName
+            ClientId    = $App.appId
+            RedirectUri = if ($App.publicClient.redirectUris -contains $DefaultRedirectUri) { $DefaultRedirectUri } else { "http://localhost" }
+            IsSuitable  = !$Missing
+            IsApproved  = $IsApproved
+            Status      = $Status
+        }
+    }
+    $Found | Sort-Object @{ Expression = "IsSuitable"; Descending = $true }, @{ Expression = "IsApproved"; Descending = $true }, Name
+}
+
+#Create an app registration with everything that the tool needs, without a secret. Entra allows several apps with the same
+#name, so nothing is created and IsDuplicate is set if there is one, unless AllowDuplicate is used
+function New-EntraApp ([securestring]$Token, $Name, [switch]$AllowDuplicate) {
+
+    if (!$AllowDuplicate) {
+        $Filter = [uri]::EscapeDataString("displayName eq '$($Name.Replace("'", "''"))'")
+        if ((Invoke-EntraRequest $Token "applications?`$filter=$Filter&`$select=appId").value) {
+            return [pscustomobject]@{ IsDuplicate = $true }
+        }
+    }
+    $App = Invoke-EntraRequest $Token "applications" @{
+        displayName            = $Name
+        signInAudience         = "AzureADMyOrg"
+        publicClient           = @{ redirectUris = @($DefaultRedirectUri, "http://localhost") }
+        requiredResourceAccess = @(
+            @{
+                resourceAppId  = "00000003-0000-0000-c000-000000000000"
+                resourceAccess = @(@{ id = $IntunePermissionId; type = "Scope" })
+            }
+        )
+    }
+    [pscustomobject]@{ IsDuplicate = $false; ClientId = $App.appId }
+}
+
+#Dialog to select an existing Entra app or to create one. Returns the values for the connection settings, or nothing if the
+#user cancels. The token is only used here and is forgotten when the dialog closes
+function Show-EntraAppSelection ($Owner, $TenantId) {
+
+    [xml]$XAML = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    Title="Select or create an Entra app" Width="620" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#FFF0F0F0">
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" BorderBrush="#FFD0D0D0" BorderThickness="0,1,0,0" Padding="20,10">
+            <DockPanel LastChildFill="False">
+                <Button Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Width="90" Height="24" Margin="5,0,0,0" IsCancel="True"/>
+                <Button Name="SelectButton" DockPanel.Dock="Right" Content="Select" Width="90" Height="24" IsDefault="True" IsEnabled="False"/>
+            </DockPanel>
+        </Border>
+        <ScrollViewer Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="20,16,20,18">
+                <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
+                    <TextBlock Name="MessageText" TextWrapping="Wrap"/>
+                </Border>
+                <TextBlock Text="Select an existing app" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="Sign in to list the app registrations of your organization that this tool can use. Nothing is changed. The sign-in uses the app Microsoft Graph Command Line Tools with the permissions Application.Read.All and Directory.Read.All. An administrator may have to approve them." TextWrapping="Wrap" Margin="0,4,0,8"/>
+                <Button Name="FindButton" Content="Sign in and list apps" Width="150" Height="24" HorizontalAlignment="Left"/>
+                <ListBox Name="AppList" AutomationProperties.Name="Entra apps" MaxHeight="230" Margin="0,8,0,0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="IsEnabled" Value="{Binding IsSuitable}"/>
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="4,4">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding ClientId}"/>
+                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Text="Create a new app" FontSize="14" FontWeight="SemiBold" Margin="0,18,0,0"/>
+                <TextBlock Text="Registers an app in Entra with the delegated permission DeviceManagementApps.ReadWrite.All and without a secret. You need the permission to register apps. The sign-in also requests AppRegistration.Create for this." TextWrapping="Wrap" Margin="0,4,0,8"/>
+                <DockPanel>
+                    <Button Name="CreateButton" DockPanel.Dock="Right" Content="Create app" Width="100" Height="24" Margin="8,0,0,0"/>
+                    <TextBox Name="NameBox" AutomationProperties.Name="Name of the new app" MaxLength="120" Height="24" VerticalContentAlignment="Center"/>
+                </DockPanel>
+                <TextBlock TextWrapping="Wrap" Margin="0,18,0,0">Does your organization block the app from Microsoft? <Hyperlink Name="ManualLink">Register an app in the Entra admin center</Hyperlink></TextBlock>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
+'@
+    $Dialog = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $XAML))
+    $Dialog.Icon = $IconBase64
+    $Dialog.Owner = $Owner
+    #A list with a long message is too high for small screens. Then the content scrolls
+    $Dialog.MaxHeight = [System.Windows.SystemParameters]::WorkArea.Height
+    $AppList = $Dialog.FindName("AppList")
+    $NameBox = $Dialog.FindName("NameBox")
+    $NameBox.Text = "WingetIntunePackager"
+    #Shared with the event handlers. DuplicateName is the name that the user has been warned about
+    $State = @{ Result = $null; SignIn = $null; Scopes = ""; DuplicateName = $null; IsCreating = $false; IsClosed = $false }
+    $ManualText = "Register an app in the Entra admin center with these values, then enter its tenant ID and client ID in the connection settings:`n" +
+    "- Supported account types: single tenant only`n" +
+    "- Redirect URI for public client/native: $DefaultRedirectUri`n" +
+    "- API permission: Microsoft Graph, delegated, $IntunePermission, with admin consent"
+
+    $ShowMessage = {
+        param ($Text, $Type)
+        Show-Message $Dialog.FindName("MessageBorder") $Text $Type
+        $Dialog.FindName("Scroller").ScrollToTop()
+    }
+    #Sign in, unless there is already a token for these permissions. Returns whether there is one
+    $SignIn = {
+        param ($Scopes)
+        if ($State.SignIn -and $State.Scopes -eq $Scopes -and $State.SignIn.ExpiresOn -gt [datetime]::UtcNow.AddMinutes(5)) {
+            return $true
+        }
+        & $ShowMessage "The sign-in window from Microsoft opens in a moment. The first time, this takes longer because the module Microsoft.Graph.Authentication is installed for your user account." "Info"
+        try {
+            #After the first sign-in, stay in the same tenant with the same account
+            $Tenant = if ($State.SignIn) { $State.SignIn.TenantId } else { $TenantId }
+            $State.SignIn = Get-MicrosoftGraphToken $Scopes $Tenant $State.SignIn.Account $Dialog
+            $State.Scopes = $Scopes
+            & $ShowMessage
+            return !$State.IsClosed
+        }
+        catch {
+            $Text = "The sign-in did not work.`n$($_.Exception.Message)"
+            if ($Text -notmatch 'cancell?ed') {
+                $Text += "`n`nIf your organization blocks the app Microsoft Graph Command Line Tools: $ManualText"
+            }
+            & $ShowMessage $Text "Warning"
+            return $false
+        }
+    }
+    $Close = {
+        param ($Values)
+        $State.Result = [pscustomobject](@{ TenantId = $State.SignIn.TenantId } + $Values)
+        $Dialog.DialogResult = $true
+    }
+    $SelectApp = {
+        $App = $AppList.SelectedItem
+        if ($App.IsSuitable) {
+            & $Close @{ Name = $App.Name; ClientId = $App.ClientId; RedirectUri = $App.RedirectUri; IsApproved = $App.IsApproved; IsNew = $false }
+        }
+    }
+
+    $Dialog.FindName("FindButton").add_Click({
+            if (!(& $SignIn "Application.Read.All Directory.Read.All")) {
+                return
+            }
+            & $ShowMessage "Loading the apps of $($State.SignIn.Account)..." "Info"
+            $Dialog.Content.IsEnabled = $false
+            Start-BackgroundTask "EntraApp" { param ($Token) Get-EntraApp $Token } @{ Token = $State.SignIn.Token } {
+                param ($Result, $ErrorText)
+                $Dialog.Content.IsEnabled = $true
+                if ($ErrorText) {
+                    & $ShowMessage "The apps could not be listed.`n$ErrorText" "Error"
+                    return
+                }
+                $Apps = [object[]]@($Result | Where-Object { $_ })
+                $AppList.ItemsSource = $Apps
+                $AppList.Visibility = if ($Apps) { "Visible" } else { "Collapsed" }
+                if ($Apps | Where-Object { $_.IsSuitable }) {
+                    & $ShowMessage
+                    $AppList.SelectedIndex = 0
+                    $AppList.Focus() | Out-Null
+                }
+                elseif ($Apps) {
+                    & $ShowMessage "There is no suitable app. The apps in the list need one change, which you can make in the Entra admin center. You can also create a new app." "Info"
+                }
+                else {
+                    & $ShowMessage "There is no suitable app. You can create a new one." "Info"
+                }
+            }
+        })
+    $AppList.add_SelectionChanged({
+            $Dialog.FindName("SelectButton").IsEnabled = [bool]$AppList.SelectedItem.IsSuitable
+        })
+    $AppList.add_MouseDoubleClick({
+            & $SelectApp
+        })
+    $Dialog.FindName("SelectButton").add_Click({
+            & $SelectApp
+        })
+    $Dialog.FindName("CreateButton").add_Click({
+            $Name = $NameBox.Text.Trim()
+            if (!$Name) {
+                & $ShowMessage "Enter a name for the new app." "Error"
+                $NameBox.Focus() | Out-Null
+                return
+            }
+            if (!(& $SignIn "AppRegistration.Create Application.Read.All")) {
+                return
+            }
+            & $ShowMessage "Creating the app $Name..." "Info"
+            $Dialog.Content.IsEnabled = $false
+            $State.IsCreating = $true
+            $State.NewName = $Name
+            $Parameters = @{ Token = $State.SignIn.Token; Name = $Name; AllowDuplicate = $Name -eq $State.DuplicateName }
+            Start-BackgroundTask "EntraApp" { param ($Token, $Name, $AllowDuplicate) New-EntraApp $Token $Name -AllowDuplicate:$AllowDuplicate } $Parameters {
+                param ($Result, $ErrorText)
+                $Dialog.Content.IsEnabled = $true
+                $State.IsCreating = $false
+                $NewApp = @($Result)[0]
+                if ($NewApp.ClientId) {
+                    & $Close @{ Name = $State.NewName; ClientId = $NewApp.ClientId; RedirectUri = $DefaultRedirectUri; IsApproved = $false; IsNew = $true }
+                }
+                elseif ($NewApp.IsDuplicate) {
+                    $State.DuplicateName = $State.NewName
+                    & $ShowMessage "There is already an app with the name $($State.NewName). Nothing was created. Change the name, or select Create app again to create another app with this name." "Warning"
+                }
+                else {
+                    & $ShowMessage "The app could not be created.`n$ErrorText" "Error"
+                }
+            }
+        })
+    $Dialog.FindName("ManualLink").add_Click({
+            & $ShowMessage $ManualText "Info"
+            Open-Url "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+        })
+    #The window would only grow downwards, out of the screen
+    $Dialog.add_SizeChanged({
+            if ($Dialog.IsLoaded) {
+                $Dialog.Top = [Math]::Max(0, $Dialog.Top - ($_.NewSize.Height - $_.PreviousSize.Height) / 2)
+            }
+        })
+    $Dialog.add_Closing({
+            #Closing now would lose the client ID of the new app
+            if ($State.IsCreating) {
+                $_.Cancel = $true
+                return
+            }
+            $State.IsClosed = $true
+            if ($Script:SignInProcess) {
+                Stop-SignInProcess
+            }
+        })
+
+    $Dialog.ShowDialog() | Out-Null
+    Stop-BackgroundTask "EntraApp"
     $State.Result
 }
 

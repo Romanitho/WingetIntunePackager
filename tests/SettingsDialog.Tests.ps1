@@ -127,4 +127,51 @@ Describe "Show-ConnectionSettings" {
         }
         Should -Invoke Open-Url -Times 1 -Exactly -ParameterFilter { $Url -like "https://learn.microsoft.com/*" }
     }
+
+    It "fills in the <Kind> Entra app and saves nothing yet" -ForEach @(
+        @{ Kind = "created"; IsNew = $true; IsApproved = $false; Text = "The app My app was created*approval page below." }
+        @{ Kind = "selected"; IsNew = $false; IsApproved = $true; Text = "You selected the app My app. Select Save, then sign in." }
+    ) {
+        $App = [pscustomobject]@{ Name = "My app"; TenantId = "tenant-id"; ClientId = $Guid; RedirectUri = $DefaultRedirectUri; IsNew = $IsNew; IsApproved = $IsApproved }
+        Mock Show-EntraAppSelection { $App }
+        Invoke-WithDialog { Show-ConnectionSettings $null $Settings } {
+            param ($Dialog)
+            Invoke-Click $Dialog.FindName("EntraAppButton")
+            $Dialog.FindName("TenantIdBox").Text | Should -Be "tenant-id"
+            $Dialog.FindName("ClientIdBox").Text | Should -Be $Guid
+            $Dialog.FindName("RedirectUriBox").Text | Should -Be $DefaultRedirectUri
+            $Dialog.FindName("MessageText").Text | Should -BeLike $Text
+        }
+        Should -Invoke Show-EntraAppSelection -Times 1 -Exactly -ParameterFilter { $TenantId -eq "contoso.com" }
+        Should -Invoke Save-ConnectionSettings -Times 0
+    }
+
+    It "keeps the entries if no Entra app is selected, and ignores an invalid tenant ID" {
+        Mock Show-EntraAppSelection {}
+        Invoke-WithDialog { Show-ConnectionSettings $null $Settings } {
+            param ($Dialog)
+            $Dialog.FindName("TenantIdBox").Text = "not valid"
+            Invoke-Click $Dialog.FindName("EntraAppButton")
+            $Dialog.FindName("TenantIdBox").Text | Should -Be "not valid"
+            $Dialog.FindName("ClientIdBox").Text | Should -Be $Guid
+        }
+        Should -Invoke Show-EntraAppSelection -Times 1 -Exactly -ParameterFilter { $TenantId -eq "" }
+    }
+
+    It "offers the approval page only for a complete own Entra app" {
+        Mock Open-Url {}
+        Mock Set-Clipboard {}
+        Invoke-WithDialog { Show-ConnectionSettings $null $Settings } {
+            param ($Dialog)
+            $Dialog.FindName("ApprovalText").Visibility | Should -Be "Visible"
+            Invoke-Click $Dialog.FindName("ApprovalLink")
+            Invoke-Click $Dialog.FindName("CopyApprovalLink")
+            $Dialog.FindName("MessageText").Text | Should -BeLike "*copied*"
+            $Dialog.FindName("ClientIdBox").Text = ""
+            $Dialog.FindName("ApprovalText").Visibility | Should -Be "Collapsed"
+        }
+        $Url = Get-ApprovalUrl $Settings
+        Should -Invoke Open-Url -Times 1 -Exactly -ParameterFilter { $Url -like "https://login.microsoftonline.com/contoso.com/*$Guid*" }
+        Should -Invoke Set-Clipboard -Times 1 -Exactly -ParameterFilter { "$Value" -eq $Url }
+    }
 }
