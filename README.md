@@ -41,7 +41,25 @@ If your organization blocks this app or you want to keep the permissions separat
 
 To sign in with your own app from PowerShell 7, you need the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. Without it, the sign-in opens in your browser, and you have to use **http://localhost** as redirect URI, both in the app registration below and in the tool.
 
-Create an app registration in Entra:
+#### Select or create an app in the tool
+
+Click the account button at the top right, then **Connection settings...** > **Select or create an app...**:
+
+- **Sign in and list apps** shows the app registrations of your organization that the tool can use, and whether an administrator has approved them. Apps that need exactly one change are listed too, with what is missing. The tool never changes existing apps.
+- **Create app** registers a new single tenant app with both redirect URIs and the delegated permission `DeviceManagementApps.ReadWrite.All`, without a secret.
+
+The tool then fills in the connection settings. Click **Save** and sign in. An administrator, at least a *Cloud Application Administrator*, has to approve the app once. If you are one, you can do it when you sign in. Otherwise, pass on the link to the approval page from the connection settings. After the approval, the browser shows an empty page or, with **http://localhost**, an error page. You can close it.
+
+Both ways sign in with *Microsoft Graph Command Line Tools* once and request additional permissions, which an administrator may have to approve for this app:
+
+| Action | Delegated permissions | Role in Entra |
+| --- | --- | --- |
+| List apps | `Application.Read.All`, `Directory.Read.All` | None. To check the approval, for example *Global Reader* or *Application Developer* |
+| Create app | `AppRegistration.Create`, `Application.Read.All` | None, unless your organization restricts app registrations. Then *Application Developer* |
+
+If your organization blocks *Microsoft Graph Command Line Tools*, the tool cannot list or create apps. Register the app manually instead.
+
+#### Register an app manually
 
 1. Open the **Microsoft Entra admin center**
 1. In Microsoft Entra admin center, click **App registrations**.
@@ -49,7 +67,7 @@ Create an app registration in Entra:
 1. In Register an application, enter a **Name**, e.g., *WingetIntunePackager*. Leave **Supported account types** set to **Single tenant only**. Under **Redirect URI (optional)**, select **Public client/native (mobile & desktop)** and enter **https://login.microsoftonline.com/common/oauth2/nativeclient**. Click **Register**
 1. Under **API permissions**, add the delegated **Microsoft Graph** permission **DeviceManagementApps.ReadWrite.All** and grant admin consent.
 
-On the **Overview** page, you will find the tenant ID and the client ID for the connection settings (see below).
+On the **Overview** page, you will find the tenant ID and the client ID. Enter them in the connection settings (see below).
 
 ## Connection settings
 You only need these settings for your own Entra app. Without a client ID, the tool uses the app from Microsoft. If you enter only a tenant ID, you sign in to this tenant, for example as a guest.
