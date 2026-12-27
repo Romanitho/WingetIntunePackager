@@ -35,6 +35,38 @@ Describe "Start-PopUp" {
     }
 }
 
+Describe "Wait-Installer" {
+    AfterEach {
+        Get-OpenWindow | ForEach-Object { $_.Close() }
+        $Script:PopUpWindow = $null
+    }
+
+    It "lets the window work until the process ends" {
+        Start-PopUp "Installing..."
+        $Script:Answers = 0
+        $Process = [pscustomobject]@{ Handle = 1; Waits = 0 }
+        $Process | Add-Member ScriptMethod WaitForExit {
+            $PopUpWindow.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [action] { $Script:Answers++ }) | Out-Null
+            $this.Waits++
+            $this.Waits -gt 2
+        }
+        Wait-Installer $Process
+        $Process.Waits | Should -Be 3
+        $Answers | Should -Be 2
+    }
+
+    It "keeps the exit code of a real process" {
+        Start-PopUp "Installing..."
+        $Process = Start-Process cmd.exe "/c exit 3" -WindowStyle Hidden -PassThru
+        Wait-Installer $Process
+        $Process.ExitCode | Should -Be 3
+    }
+
+    It "returns if the process was not started" {
+        { Wait-Installer $null } | Should -Not -Throw
+    }
+}
+
 Describe "Close-PopUp" {
     It "closes the window, so that the next message opens a new one" {
         Start-PopUp "Searching..."

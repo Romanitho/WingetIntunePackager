@@ -2215,6 +2215,20 @@ Function Start-PopUp ($Message) {
     $PopUpWindow.Dispatcher.Invoke([action] {}, "Render")
 }
 
+#Wait for an installation, but let the pop-up answer Windows. Otherwise the compiled EXE often crashes after a long wait
+function Wait-Installer ($Process) {
+
+    #The user has declined the admin rights
+    if (!$Process) {
+        return
+    }
+    #Without this, PowerShell cannot read the exit code later
+    $null = $Process.Handle
+    while (!$Process.WaitForExit(50)) {
+        $PopUpWindow.Dispatcher.Invoke([action] {}, "Background")
+    }
+}
+
 Function Close-PopUp {
     $Script:PopUpWindow.Close()
     $Script:PopUpWindow = $null
@@ -2923,7 +2937,8 @@ if (!$IntuneWin32App) {
     #The modules are installed by Windows PowerShell, so the NuGet provider of PowerShell 7 does not count
     if (!$NuGet -or $PSVersionTable.PSEdition -eq "Core") {
         Start-PopUp "Installing NuGet... (Admin rights needed)"
-        $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-PackageProvider -Name nuget -Force""" -Wait -PassThru
+        $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-PackageProvider -Name nuget -Force""" -PassThru
+        Wait-Installer $SP
         if ($SP.ExitCode -ne "0") {
             $PopUpLabel.Foreground = "red"
             Start-PopUp "NuGet is not installed. Closing..."
@@ -2933,7 +2948,8 @@ if (!$IntuneWin32App) {
         }
     }
     Start-PopUp "Installing IntuneWin32App... (Admin rights needed)"
-    $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-Module -Name IntuneWin32App -RequiredVersion $($IntuneWin32AppVers) -Force""" -Wait -PassThru
+    $SP = Start-Process "powershell.exe" -Verb RunAs -ArgumentList "-ExecutionPolicy ByPass -Command ""$ResetModulePath Install-Module -Name IntuneWin32App -RequiredVersion $($IntuneWin32AppVers) -Force""" -PassThru
+    Wait-Installer $SP
     if ($SP.ExitCode -ne "0") {
         $PopUpLabel.Foreground = "red"
         Start-PopUp "IntuneWin32App PS Module is not installed. Closing..."

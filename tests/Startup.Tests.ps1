@@ -64,6 +64,7 @@ Describe "Invoke-ScriptMain" {
         Mock Start-PopUp {}
         Mock Close-PopUp {}
         Mock Start-Sleep {}
+        Mock Wait-Installer {}
         Mock Import-Module {}
         Mock Start-Process { [pscustomobject]@{ ExitCode = $InstallerExitCode } }
         Mock Get-Module { [pscustomobject]@{ Version = [version]$IntuneWin32AppVers } } -ParameterFilter { $ListAvailable }
@@ -93,6 +94,9 @@ Describe "Invoke-ScriptMain" {
         Mock Get-Module { [pscustomobject]@{ Version = [version]"1.0.0" } } -ParameterFilter { $ListAvailable }
         Invoke-ScriptMain
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $Verb -eq "RunAs" -and "$ArgumentList" -like "*Install-Module -Name IntuneWin32App -RequiredVersion $IntuneWin32AppVers*" }
+        #PowerShell 7 also installs NuGet
+        $Installations = if ($PSVersionTable.PSEdition -eq "Core") { 2 } else { 1 }
+        Should -Invoke Wait-Installer -Times $Installations -Exactly
         Should -Invoke Start-InstallGUI -Times 1 -Exactly
     }
 
@@ -101,6 +105,7 @@ Describe "Invoke-ScriptMain" {
         Mock Get-PackageProvider {}
         Invoke-ScriptMain
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { "$ArgumentList" -like "*Install-PackageProvider -Name nuget*" }
+        Should -Invoke Wait-Installer -Times 2 -Exactly
     }
 
     It "exits if NuGet cannot be installed" {
