@@ -349,6 +349,10 @@ Describe "Wizard" {
                 $FakeSignIn.Account = "other@contoso.com"
                 Connect-Intune -DifferentAccount | Out-Null
                 $OwnerBox.Text | Should -Be "other@contoso.com"
+                Show-WizardPage "Review"
+                $FakeSignIn.Account = "third@contoso.com"
+                Connect-Intune -DifferentAccount | Out-Null
+                $ReviewOwner.Text | Should -Be "third@contoso.com"
                 $OwnerBox.Text = "IT team"
                 $FakeSignIn.Account = "admin@contoso.com"
                 Connect-Intune -DifferentAccount | Out-Null

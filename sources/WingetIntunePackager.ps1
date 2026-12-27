@@ -312,7 +312,7 @@ function Start-InstallGUI {
                         <TextBox Name="PrivacyUrlBox" AutomationProperties.Name="Privacy URL" Style="{StaticResource Input}"/>
                     </StackPanel>
                 </Grid>
-                <Border Height="1" Background="#FFD0D0D0" Margin="0,14,0,10"/>
+                <Border Height="1" Background="#FFD0D0D0" Margin="0,10,0,8"/>
                 <TextBlock Text="Installation" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -350,7 +350,7 @@ function Start-InstallGUI {
             <StackPanel Name="ReviewPage">
                 <TextBlock Text="Create the app in Intune" Style="{StaticResource PageTitle}"/>
                 <Border Name="ReviewMessage" Style="{StaticResource Message}">
-                    <ScrollViewer MaxHeight="80" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
+                    <ScrollViewer MaxHeight="53" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
                 </Border>
                 <Border Style="{StaticResource Card}" Padding="14,14,14,7">
                     <DockPanel>
@@ -1266,6 +1266,9 @@ function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
         $Script:AskForAccount = $false
         if ($AppInfo.ID) {
             Set-UnchangedField $OwnerBox $Script:Connection.Account
+            if ($Wizard.Page -eq "Review") {
+                Show-Review
+            }
         }
     }
     elseif (!$Quiet -and $SignInError -and $SignInError -notmatch 'cancell?ed') {
@@ -1726,13 +1729,18 @@ function Get-WingetAppList ($SearchApp) {
         $fl++
     }
 
-    #The titles depend on the language of winget, so use the column positions: Name, ID, Version and sometimes more
-    $columns = @([regex]::Matches($lines[$fl - 1], '\S+(?: \S+)*') | ForEach-Object { $_.Index })
+    #The titles depend on the language of winget, so use the column positions: Name, ID, Version and sometimes more.
+    #There may be only one space between two titles, so a column also needs a space in front of it in every line
+    $rows = @($lines | Select-Object -Skip ($fl + 1))
+    $columns = @([regex]::Matches($lines[$fl - 1], '\S+') | ForEach-Object { $_.Index } | Where-Object {
+            $start = $_
+            $start -eq 0 -or !($rows | Where-Object { $_.Length -ge $start -and $_[$start - 1] -ne ' ' })
+        })
     $idStart = $columns[1]
     $versionStart = $columns[2]
 
     # Now cycle in real package and split accordingly
-    foreach ($line in $lines | Select-Object -Skip ($fl + 1)) {
+    foreach ($line in $rows) {
         if ($line.Length -gt $versionStart) {
             $versionEnd = if ($columns.Count -gt 3) { [Math]::Min($columns[3], $line.Length) } else { $line.Length }
             [pscustomobject]@{

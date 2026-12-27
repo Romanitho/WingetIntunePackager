@@ -100,6 +100,18 @@ Describe "Get-WingetAppList" {
         (Get-WingetAppList "app").Version | Should -Be "1.0", "2.0"
     }
 
+    It "reads a table with only one space between the titles" {
+        Mock Invoke-FakeWinget {
+            "Name ID      Version"
+            "--------------------"
+            "Git  Git.Git 2.51.0"
+        }
+        $App = Get-WingetAppList "Git.Git"
+        $App.Name | Should -BeExactly "Git"
+        $App.Id | Should -BeExactly "Git.Git"
+        $App.Version | Should -BeExactly "2.51.0"
+    }
+
     It "reports an error of winget" {
         Mock Invoke-FakeWinget { $Global:LASTEXITCODE = 5; "Failed to open the source" }
         try {
