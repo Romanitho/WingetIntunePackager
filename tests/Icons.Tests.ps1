@@ -36,7 +36,7 @@ Describe "Get-ManifestIcon" {
 
 Describe "Get-IconDatabaseUrl" {
     BeforeEach {
-        $Script:IconDatabase = $null
+        $Script:IconCache = @{}
         #"Case" and "case" only differ in case, like some keys in the real database
         $Database = @'
 { "icons_and_screenshots": {
@@ -229,6 +229,11 @@ Describe "Save-AppIcon" {
         $Saved = ConvertTo-Image ([System.IO.File]::ReadAllBytes($File))
         $Saved.PixelWidth | Should -Be $Size
         $Saved.PixelHeight | Should -Be $Size
+    }
+
+    It "never overwrites an older icon" {
+        $Image = ConvertTo-Image (New-TestPng)
+        Save-AppIcon $Image | Should -Not -Be (Save-AppIcon $Image)
     }
 
     It "fills the space around the image with transparent pixels" {

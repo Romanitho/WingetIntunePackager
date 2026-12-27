@@ -1268,7 +1268,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
     <StackPanel>
         <StackPanel Margin="20,16,20,18">
             <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
-                <TextBlock TextWrapping="Wrap"/>
+                <TextBlock Name="MessageText" TextWrapping="Wrap"/>
             </Border>
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right"><Hyperlink Name="TenantHelpLink">Where do I find this?</Hyperlink></TextBlock>

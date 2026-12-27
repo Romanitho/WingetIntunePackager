@@ -21,10 +21,7 @@ param (
 #PowerShell edition or in the EXE, so 100 % is not always possible
 $MinimumCoverage = 75
 #Functions without tests. Do not add new functions here. An entry has to be removed once the function is tested or gone
-$Untested = @(
-    #Will be replaced by the wizard
-    "Start-InstallGUI", "Show-ConnectionStatus", "Reset-IconPreview", "Invoke-IntunePackage"
-)
+$Untested = @()
 
 $ErrorActionPreference = "Continue"
 if ($PSVersionTable.PSEdition -eq "Core" -and !$IsWindows) {
