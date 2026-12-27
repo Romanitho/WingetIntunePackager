@@ -32,6 +32,14 @@ $Script:IconDatabaseUrl = "https://raw.githubusercontent.com/Devolutions/UniGetU
 #Connection settings saved by the tool
 $Script:SavedConfigFile = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "WingetIntunePackager\config.env"
 $Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+#Icon database, shared by all background tasks so that it is downloaded only once
+$Script:IconCache = [hashtable]::Synchronized(@{})
+#Functions that background tasks need
+$Script:BackgroundFunctions = @(
+    "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
+    "ConvertTo-Image", "Get-ImageFromUrl", "Save-AppIcon"
+    "Get-GithubRepository", "New-IntuneWinFile", "New-WingetInstallPackage", "Set-IntuneToken", "New-IntuneApp"
+)
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
 #Load assemblies
@@ -50,323 +58,471 @@ function Start-InstallGUI {
 
     ### FORM CREATION ###
 
-    # Where is the GUI XAML file?
-    $inputXML = @"
-<Window x:Class="Winget_Intune_Packager.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Winget_Intune_Packager"
-        mc:Ignorable="d"
-        Title="Winget Intune Packager {0}" Height="437" Width="710" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen">
-    <Grid>
-        <Grid.Background>
-            <SolidColorBrush Color="#FFF0F0F0"/>
-        </Grid.Background>
-        <Label x:Name="SearchLabel" Content="Search for an app on Winget Repo:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,10,0,0"/>
-        <TextBox x:Name="SearchTextBox" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,36,0,0" Width="570" Height="24" VerticalContentAlignment="Center"/>
-        <Button x:Name="SearchButton" Content="Search" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,36,10,0"/>
-        <Label x:Name="SubmitLabel" Content="Select the matching Winget AppID (--id):" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,70,0,0"/>
-        <Button x:Name="CheckButton" Content="Check" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,96,10,0"/>
-        <Button x:Name="IconButton" Content="Select Icon..." HorizontalAlignment="Right" Width="90" Height="24" Margin="0,250,10,0" VerticalAlignment="Top" IsEnabled="False">
-            <Button.ContextMenu>
-                <ContextMenu>
-                    <MenuItem x:Name="IconFromFileMenuItem" Header="From file..."/>
-                    <MenuItem x:Name="IconFromUrlMenuItem" Header="From URL..."/>
-                    <MenuItem x:Name="IconFromClipboardMenuItem" Header="From clipboard"/>
-                    <Separator/>
-                    <MenuItem x:Name="IconSearchMenuItem" Header="Search in browser"/>
-                </ContextMenu>
-            </Button.ContextMenu>
-        </Button>
-        <Button x:Name="ClearButton" Content="Clear Icon" HorizontalAlignment="Right" Width="90" Height="24" Margin="0,279,10,0" VerticalAlignment="Top" IsEnabled="False"/>
-        <Button x:Name="InstalledAppButton" Content="List installed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="90" Height="24" Margin="0,0,10,10"/>
-        <ComboBox x:Name="IDComboBox" HorizontalAlignment="Left" Margin="10,96,0,0" VerticalAlignment="Top" Width="340" Height="24" IsEditable="True"/>
-        <Button x:Name="CloseButton" Content="Close" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,10" Width="90" Height="24"/>
-        <Button x:Name="CreateButton" Content="Create" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,105,10" Width="90" Height="24" IsEnabled="False"/>
-        <TextBlock x:Name="GithubLinkLabel" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10,0,0,14">
-            <Hyperlink NavigateUri="https://github.com/Romanitho/WingetIntunePackager">We are on GitHub</Hyperlink>
-        </TextBlock>
-        <Label x:Name="VersionLabel" Content="[Optional] Specify version (--version):" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="360,70,0,0"/>
-        <TextBox x:Name="VersionTextBox" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="360,96,0,0" Width="220" Height="24" VerticalContentAlignment="Center"/>
-        <Label x:Name="OverrideLabel" Content="[Optional] Specify arguments to pass directly to the installer (--override):" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,130,0,0"/>
-        <TextBox x:Name="OverrideTextBox" VerticalAlignment="Top" Margin="10,156,0,0" Height="24" VerticalContentAlignment="Center" Width="570" HorizontalAlignment="Left"/>
-        <Label x:Name="IntuneDescriptionLabel" Content="[Optional] Intune package description:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,190,0,0"/>
-        <TextBox x:Name="IntuneDescriptionTextBox" HorizontalAlignment="Left" Margin="10,216,0,0" Width="570" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="WrapWithOverflow" VerticalAlignment="Top"/>
-        <CheckBox x:Name="WhitelistCheckbox" Content="Add to WAU WhiteList ?" HorizontalAlignment="Left" Margin="10,280,0,0" VerticalAlignment="Top"/>
-        <Label x:Name="HelpWhitelistLabel" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="162,274,0,0">
-            <Hyperlink NavigateUri="https://github.com/Romanitho/Winget-AutoUpdate#configurations">
-                <Run Text="Help?"/>
-            </Hyperlink>
-        </Label>
-        <Grid x:Name="GridIcon" VerticalAlignment="Top" HorizontalAlignment="Right" Width="90" Height="90" Margin="0,152,10,0" Background="White" AllowDrop="True">
-            <TextBlock x:Name="IconHintTextBlock" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" FontSize="10" Foreground="Gray" Margin="4"/>
-            <Image x:Name="AppIcon" Height="90" Width="90" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    [xml]$XAML = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Winget Intune Packager" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#FFF0F0F0" FontSize="13" FocusManager.FocusedElement="{Binding ElementName=SearchBox}">
+    <Window.Resources>
+        <Style x:Key="Primary" TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#FF0067C0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Name="Face" Background="{TemplateBinding Background}" BorderBrush="#FF0067C0" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="#FF00579F"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="20"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#FF3B3B3B"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#FF595959"/>
+            <Setter Property="Margin" Value="0,0,0,7"/>
+        </Style>
+        <Style x:Key="Value" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Margin" Value="0,0,0,7"/>
+        </Style>
+        <Style x:Key="Input" TargetType="TextBox">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="0,4,0,0"/>
+            <Setter Property="Padding" Value="3,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#FFD0D0D0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14"/>
+            <Setter Property="Margin" Value="0,0,0,14"/>
+        </Style>
+        <Style x:Key="Message" TargetType="Border">
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+        </Style>
+        <Style x:Key="Step" TargetType="Label">
+            <Setter Property="Padding" Value="16,7"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Width="820" Height="608">
+        <Border DockPanel.Dock="Top" Height="44" BorderBrush="#FFD0D0D0" BorderThickness="0,0,0,1" Padding="16,0,24,0">
+            <DockPanel>
+                <Button Name="AccountButton" DockPanel.Dock="Right" Height="28" Padding="12,0" Background="White" VerticalAlignment="Center" AutomationProperties.Name="Account and connection settings">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem IsHitTestVisible="False" Focusable="False">
+                                <MenuItem.Header>
+                                    <StackPanel>
+                                        <TextBlock Name="AccountMenuTitle" FontWeight="SemiBold"/>
+                                        <TextBlock Name="AccountMenuDetails" Foreground="#FF595959"/>
+                                    </StackPanel>
+                                </MenuItem.Header>
+                            </MenuItem>
+                            <Separator/>
+                            <MenuItem Name="SignInMenuItem" Header="Sign in..."/>
+                            <MenuItem Name="SwitchAccountMenuItem" Header="Sign in with a different account..."/>
+                            <MenuItem Name="SignOutMenuItem" Header="Sign out"/>
+                            <MenuItem Name="SettingsMenuItem" Header="Connection settings..."/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Name="AccountDot" Width="8" Height="8" VerticalAlignment="Center"/>
+                        <TextBlock Name="AccountText" Margin="8,0" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
+                        <Path Data="M0,0 L4,4 L8,0" Stroke="#FF1A1A1A" StrokeThickness="1.4" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <TextBlock Text="New Intune app" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Height="53" BorderBrush="#FFD0D0D0" BorderThickness="0,1,0,0" Padding="24,0">
+            <DockPanel>
+                <Button Name="CloseButton" DockPanel.Dock="Right" Content="Close" MinWidth="92" Height="28" Padding="14,0" Margin="8,0,0,0"/>
+                <Button Name="NextButton" DockPanel.Dock="Right" Content="Next" MinWidth="92" Height="28" Padding="14,0" Margin="8,0,0,0" Style="{StaticResource Primary}"/>
+                <Button Name="BackButton" DockPanel.Dock="Right" Content="Back" MinWidth="92" Height="28" Padding="14,0"/>
+                <TextBlock VerticalAlignment="Center"><Hyperlink Name="GithubLink">We are on GitHub</Hyperlink></TextBlock>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Left" Width="168" Background="#FFE3E7EB" Padding="0,20">
+            <StackPanel>
+                <Label Name="SelectStep" Style="{StaticResource Step}"/>
+                <Label Name="DetailsStep" Style="{StaticResource Step}"/>
+                <Label Name="CreateStep" Style="{StaticResource Step}"/>
+            </StackPanel>
+        </Border>
+        <Grid Margin="24,20">
+
+            <DockPanel Name="SelectPage">
+                <TextBlock DockPanel.Dock="Top" Text="Select an app" Style="{StaticResource PageTitle}"/>
+                <TextBlock DockPanel.Dock="Top" Text="Search the winget repository by name or ID"/>
+                <DockPanel DockPanel.Dock="Top" Margin="0,4,0,12">
+                    <Button Name="SearchButton" DockPanel.Dock="Right" Content="Search" Width="92" Height="28" Margin="8,0,0,0"/>
+                    <TextBox Name="SearchBox" AutomationProperties.Name="Search the winget repository by name or ID" Height="28" Padding="3,0" VerticalContentAlignment="Center"/>
+                </DockPanel>
+                <Border Name="SelectMessage" DockPanel.Dock="Top" Style="{StaticResource Message}"><TextBlock TextWrapping="Wrap"/></Border>
+                <TextBlock Name="SearchStatus" DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+                <DockPanel Name="ResultPanel" Visibility="Hidden">
+                    <TextBlock DockPanel.Dock="Bottom" Text="Select an app and choose Next, or double-click it. Details and icon load automatically." Style="{StaticResource Hint}" Margin="0,10,0,0"/>
+                    <ListView Name="ResultList" SelectionMode="Single" AutomationProperties.Name="Apps found" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="Height" Value="28"/>
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Id}"/>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.View>
+                            <GridView AllowsColumnReorder="False">
+                                <GridViewColumn Header="Name" Width="235" DisplayMemberBinding="{Binding Name}"/>
+                                <GridViewColumn Header="ID" Width="235" DisplayMemberBinding="{Binding Id}"/>
+                                <GridViewColumn Header="Version" Width="98" DisplayMemberBinding="{Binding Version}"/>
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </DockPanel>
+            </DockPanel>
+
+            <StackPanel Name="LoadingPage">
+                <TextBlock Name="LoadingTitle" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Loading details and icon from winget..." Style="{StaticResource Hint}"/>
+                <ProgressBar Name="LoadingBar" Height="4" Margin="0,14" BorderThickness="0" Background="#FFD0D0D0" Foreground="#FF0067C0"/>
+                <TextBlock Text="You can go back at any time to select a different app." Style="{StaticResource Hint}"/>
+            </StackPanel>
+
+            <StackPanel Name="DetailsPage">
+                <TextBlock Text="Check the app details" Style="{StaticResource PageTitle}" Margin="0,0,0,6"/>
+                <TextBlock Text="Loaded from winget. Change anything you want to look different in Intune." Style="{StaticResource Hint}"/>
+                <DockPanel Margin="0,12,0,0">
+                    <StackPanel Width="104" Margin="0,0,14,0">
+                        <Border BorderBrush="#FFD0D0D0" BorderThickness="1">
+                            <Grid Name="IconDropArea" Width="102" Height="102" Background="White" AllowDrop="True">
+                                <TextBlock Name="IconHintTextBlock" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" FontSize="11" Foreground="#FF595959" Margin="4"/>
+                                <Image Name="AppIcon" Margin="3" AutomationProperties.Name="App icon"/>
+                            </Grid>
+                        </Border>
+                        <Button Name="IconButton" Content="Change icon..." Height="26" Margin="0,7,0,0">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Name="IconFromFileMenuItem" Header="From file..."/>
+                                    <MenuItem Name="IconFromUrlMenuItem" Header="From URL..."/>
+                                    <MenuItem Name="IconFromClipboardMenuItem" Header="From clipboard"/>
+                                    <Separator/>
+                                    <MenuItem Name="IconSearchMenuItem" Header="Search in browser"/>
+                                    <Separator/>
+                                    <MenuItem Name="IconClearMenuItem" Header="Remove icon"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Name"/>
+                                <TextBox Name="NameBox" AutomationProperties.Name="Name" Style="{StaticResource Input}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Publisher"/>
+                                <TextBox Name="PublisherBox" AutomationProperties.Name="Publisher" Style="{StaticResource Input}"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="Description" Margin="0,9,0,0"/>
+                        <TextBox Name="DescriptionBox" AutomationProperties.Name="Description" Height="62" Margin="0,4,0,0" Padding="3,2" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+                    </StackPanel>
+                </DockPanel>
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Information URL"/>
+                        <TextBox Name="InformationUrlBox" AutomationProperties.Name="Information URL" Style="{StaticResource Input}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Privacy URL"/>
+                        <TextBox Name="PrivacyUrlBox" AutomationProperties.Name="Privacy URL" Style="{StaticResource Input}"/>
+                    </StackPanel>
+                </Grid>
+                <Border Height="1" Background="#FFD0D0D0" Margin="0,14,0,10"/>
+                <TextBlock Text="Installation" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Version"/>
+                        <ComboBox Name="VersionBox" AutomationProperties.Name="Version" Height="26" Margin="0,4,0,0" VerticalContentAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Installer arguments (--override), optional"/>
+                        <TextBox Name="OverrideBox" AutomationProperties.Name="Installer arguments" Style="{StaticResource Input}"/>
+                    </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <CheckBox Name="WhitelistCheckbox" Content="Add to WAU allow list"/>
+                    <TextBlock Margin="6,0,22,0"><Hyperlink Name="WhitelistHelpLink">Help</Hyperlink></TextBlock>
+                    <CheckBox Name="AllowUninstallCheckbox" Content="Allow uninstall" Margin="0,0,22,0"/>
+                    <CheckBox Name="InstallUserContextCheckbox" Content="Install in user context"/>
+                </StackPanel>
+                <TextBlock Name="DetailsStatus" Foreground="#FFA4262C" TextWrapping="Wrap" Margin="0,10,0,0"/>
+            </StackPanel>
+
+            <StackPanel Name="ReviewPage">
+                <TextBlock Text="Create the app in Intune" Style="{StaticResource PageTitle}"/>
+                <Border Name="ReviewMessage" Style="{StaticResource Message}">
+                    <ScrollViewer MaxHeight="86" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
+                </Border>
+                <Border Style="{StaticResource Card}" Padding="14,14,14,7">
+                    <DockPanel>
+                        <Image Name="ReviewIcon" Width="56" Height="56" VerticalAlignment="Top" Margin="0,0,14,0"/>
+                        <StackPanel>
+                            <TextBlock Name="ReviewName" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Publisher" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Winget ID" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Version" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Arguments" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Install as" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Options" Style="{StaticResource Caption}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Name="ReviewPublisher" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewId" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewVersion" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewArguments" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewContext" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewOptions" Style="{StaticResource Value}"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Name="ConnectionTitle" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Name="ConnectionDetails" Style="{StaticResource Hint}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="The app is created without assignments. You assign it to groups in Intune." Style="{StaticResource Hint}"/>
+            </StackPanel>
+
+            <StackPanel Name="CreatingPage">
+                <TextBlock Name="CreatingTitle" Style="{StaticResource PageTitle}"/>
+                <Border Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                        <TextBlock Text="Prepare the package" Margin="0,0,0,10"/>
+                        <TextBlock Name="PrepareStatus" Grid.Column="1" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Row="1" Text="Create the app and upload it to Intune"/>
+                        <TextBlock Name="UploadStatus" Grid.Row="1" Grid.Column="1" FontWeight="SemiBold"/>
+                    </Grid>
+                </Border>
+                <ProgressBar Name="CreatingBar" Height="4" Margin="0,0,0,14" BorderThickness="0" Background="#FFD0D0D0" Foreground="#FF0067C0"/>
+                <TextBlock Text="This can take a few minutes. Keep the window open." Style="{StaticResource Hint}"/>
+            </StackPanel>
+
+            <StackPanel Name="DonePage">
+                <TextBlock Name="DoneTitle" Style="{StaticResource PageTitle}"/>
+                <Border Name="DoneMessage" Style="{StaticResource Message}">
+                    <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <Image Name="DoneIcon" Width="56" Height="56" Margin="0,0,14,0"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Name="DoneName" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Name="DoneDetails" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <TextBlock Text="The app has no assignments yet. Open it in Intune to assign it to groups." Style="{StaticResource Hint}"/>
+                <Button Name="OpenIntuneButton" Content="Open in Intune" HorizontalAlignment="Left" Height="28" Padding="14,0" Margin="0,14,0,0"/>
+            </StackPanel>
         </Grid>
-        <Border VerticalAlignment="Top" Margin="10,314,10,0" Height="1" Background="#FFD0D0D0"/>
-        <TextBlock x:Name="ConnectionStatusTextBlock" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,320,0,0" Text="Not connected" FontWeight="SemiBold" Foreground="#FFA4262C"/>
-        <TextBlock x:Name="ConnectionDetailsTextBlock" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,336,0,0" MaxWidth="470" TextTrimming="CharacterEllipsis"/>
-        <Button x:Name="SettingsButton" Content="Settings..." HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,324,105,0"/>
-        <Button x:Name="ConnectButton" Content="Connect" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,324,10,0"/>
-        <Border VerticalAlignment="Top" Margin="10,356,10,0" Height="1" Background="#FFD0D0D0"/>
-        <CheckBox x:Name="AllowUninstallCheckbox" Content="Allow Uninstall ?" HorizontalAlignment="Left" Margin="208,280,0,0" VerticalAlignment="Top"/>
-        <CheckBox x:Name="InstallUserContextCheckbox" Content="Install User Context ?" HorizontalAlignment="Left" Margin="323,280,0,0" VerticalAlignment="Top"/>
-
-    </Grid>
+    </DockPanel>
 </Window>
-"@
-    #Create window
-    $inputXML = $inputXML -replace 'mc:Ignorable="d"', '' -replace "x:N", 'N' -replace '^<Win.*', '<Window'
-    [xml]$XAML = $inputXML -f $WingetIntunePackager
-
-    #Read the form
-    $Reader = (New-Object System.Xml.XmlNodeReader $xaml)
-    $WingetIntunePackagerForm = [Windows.Markup.XamlReader]::Load($reader)
+'@
+    $Script:WingetIntunePackagerForm = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $XAML))
+    $WingetIntunePackagerForm.Title = "Winget Intune Packager $WingetIntunePackager"
     $WingetIntunePackagerForm.Icon = $IconBase64
 
     #Store Form Objects In PowerShell
-    $FormObjects = $xaml.SelectNodes("//*[@Name]")
-    $FormObjects | ForEach-Object {
-        Set-Variable -Name "$($_.Name)" -Value $WingetIntunePackagerForm.FindName($_.Name) -Scope Script
+    $XAML.SelectNodes("//*[@Name]") | Where-Object { $_.Name -ne "Face" } | ForEach-Object {
+        Set-Variable -Name $_.Name -Value $WingetIntunePackagerForm.FindName($_.Name) -Scope Script
     }
     #Icon Dialog box
     $OpenIconDialog = New-Object System.Windows.Forms.OpenFileDialog
     $OpenIconDialog.Filter = "Image Files (*.png,*.jpg,*.jpeg,*.ico)|*.png;*.jpg;*.jpeg;*.ico"
 
+    #Page: visible page. Loaded: details as they were loaded, to recognize changes by the user
+    $Script:Wizard = @{ Page = ""; Loaded = @{}; FillingVersions = $false; LoadingVersion = $false; CreatedAppUrl = "" }
+    $Script:AppInfo = @{}
+    $Script:Connection = $null
+    $Script:AskForAccount = $false
+
 
     ### FORM ACTIONS ###
 
-    $SearchButtonAction = {
-        if ($SearchTextBox.Text) {
-            $IDComboBox.Items.Clear()
-            Start-PopUp "Searching..."
-            $IDComboBox.Foreground = "Black"
-            $IDComboBox.Tag = $null
-            Reset-IconPreview
-            $IntuneDescriptionTextBox.Text = $null
-            $List = Get-WingetAppList $SearchTextBox.Text
-            foreach ($L in $List) {
-                $IDComboBox.Items.Add($L.ID)
+    $BackButton.add_Click({
+            switch ($Wizard.Page) {
+                "Loading" {
+                    Stop-BackgroundTask "AppInfo"
+                    Show-WizardPage "Select"
+                }
+                "Details" { Show-WizardPage "Select" }
+                "Review" { Show-WizardPage "Details" }
             }
-            $IDComboBox.SelectedIndex = 0
-            Close-PopUp
-        }
+        })
+    $NextButton.add_Click({
+            switch ($Wizard.Page) {
+                "Select" { Open-SelectedApp }
+                "Details" {
+                    Show-Message $ReviewMessage
+                    Show-WizardPage "Review"
+                    $Wizard.ReviewedSince = [datetime]::UtcNow
+                }
+                "Review" {
+                    #A double-click on Next must not create the app without a review
+                    if (([datetime]::UtcNow - $Wizard.ReviewedSince).TotalMilliseconds -gt [System.Windows.Forms.SystemInformation]::DoubleClickTime) {
+                        Start-AppCreation
+                    }
+                }
+                "Done" { Reset-Wizard }
+            }
+        })
+    $CloseButton.add_Click({
+            $WingetIntunePackagerForm.Close()
+        })
+    $WingetIntunePackagerForm.add_Closing({
+            #Closing now would leave an incomplete app in Intune
+            if ($Wizard.Page -eq "Creating") {
+                $_.Cancel = $true
+            }
+        })
+    $GithubLink.add_Click({
+            Open-Url "https://github.com/Romanitho/WingetIntunePackager"
+        })
+
+    #Select app
+    $SearchButton.add_Click({
+            Start-AppSearch
+        })
+    $SearchBox.add_KeyDown({
+            if ($_.Key -eq "Enter") {
+                $_.Handled = $true
+                Start-AppSearch
+            }
+        })
+    $ResultList.add_SelectionChanged({
+            Update-WizardButton
+        })
+    $ResultList.add_MouseDoubleClick({
+            #Ignore double-clicks on the header and the scroll bar
+            if ($_.OriginalSource.DataContext -and $_.OriginalSource.DataContext -eq $ResultList.SelectedItem) {
+                Open-SelectedApp
+            }
+        })
+
+    #App details
+    foreach ($Box in $NameBox, $PublisherBox, $DescriptionBox, $InformationUrlBox, $PrivacyUrlBox) {
+        $Box.add_TextChanged({
+                Update-WizardButton
+            })
     }
-    $SearchButton.add_click({
-            & $SearchButtonAction
-        })
-    $SearchTextBox.add_keydown({
-            if ($_.Key -eq "Enter") {
-                & $SearchButtonAction
+    $VersionBox.add_SelectionChanged({
+            if (!$Wizard.FillingVersions -and $VersionBox.SelectedItem) {
+                Start-VersionInfo
             }
+        })
+    $WhitelistHelpLink.add_Click({
+            Open-Url "https://github.com/Romanitho/Winget-AutoUpdate#configurations"
         })
 
-    $CheckButtonAction = {
-        if ($IDComboBox.text) {
-            $IntuneDescriptionTextBox.Text = ""
-            Start-PopUp "Checking..."
-            Get-WingetAppInfo $IDComboBox.Text $VersionTextBox.Text
-            if ($AppInfo.id) {
-                if ($AppInfo.Description) {
-                    $IntuneDescriptionTextBox.Text = $AppInfo.Description
-                }
-                else {
-                    $IntuneDescriptionTextBox.Text = $AppInfo.ShortDescription
-                }
-                $IDComboBox.Foreground = "Green"
-                $IDComboBox.Tag = "Ok"
-                $VersionTextBox.Foreground = "Green"
-                $IconButton.IsEnabled = $true
-                $ClearButton.IsEnabled = $true
-                Show-AppIcon $AppInfo.IconMessage
-                if ($ConnectionStatusTextBlock.Tag -eq "Ok") {
-                    $CreateButton.IsEnabled = $true
-                }
-            }
-            else {
-                $IDComboBox.Foreground = "Red"
-                $IDComboBox.Tag = $null
-                $VersionTextBox.Foreground = "Red"
-                Reset-IconPreview
-                $CreateButton.IsEnabled = $false
-            }
-            Close-PopUp
-        }
-    }
-    $CheckButton.add_click({
-            & $CheckButtonAction
+    #App icon
+    $IconButton.add_Click({
+            Open-ButtonMenu $IconButton
         })
-    $VersionTextBox.add_keydown({
-            if ($_.Key -eq "Enter") {
-                & $CheckButtonAction
-            }
-        })
-    $IDComboBox.add_keydown({
-            if ($_.Key -eq "Enter") {
-                & $CheckButtonAction
-            }
-        })
-
-    $IconButton.add_click({
-            $IconButton.ContextMenu.PlacementTarget = $IconButton
-            $IconButton.ContextMenu.Placement = "Bottom"
-            $IconButton.ContextMenu.IsOpen = $true
-        })
-
-    $IconFromFileMenuItem.add_click({
+    $IconFromFileMenuItem.add_Click({
             $response = $OpenIconDialog.ShowDialog() # $response can return OK or Cancel
             if ( $response -eq 'OK' ) {
                 Set-AppIcon { Get-ImageFromFile $OpenIconDialog.FileName }
             }
         })
-
-    $IconFromUrlMenuItem.add_click({
+    $IconFromUrlMenuItem.add_Click({
             $IconUrl = [Microsoft.VisualBasic.Interaction]::InputBox("Image URL (PNG, JPG or ICO):", "Load icon from URL")
             if (-not [string]::IsNullOrWhiteSpace($IconUrl)) {
                 Set-AppIcon { Get-ImageFromUrl $IconUrl }
             }
         })
-
-    $IconFromClipboardMenuItem.add_click({
+    $IconFromClipboardMenuItem.add_Click({
             Set-AppIcon { Get-ImageFromDataObject ([System.Windows.Clipboard]::GetDataObject()) }
         })
-
-    $IconSearchMenuItem.add_click({
-            $Query = [uri]::EscapeDataString("$($AppInfo.PackageName) logo png")
+    $IconSearchMenuItem.add_Click({
+            $Query = [uri]::EscapeDataString("$($NameBox.Text) logo png")
             Open-Url "https://www.google.com/search?udm=2&q=$Query"
         })
-
-    $GridIcon.add_DragOver({
-            if ($IconButton.IsEnabled) {
-                $_.Effects = "Copy"
-            }
-            else {
-                $_.Effects = "None"
-            }
-            $_.Handled = $true
-        })
-
-    $GridIcon.add_Drop({
-            if ($IconButton.IsEnabled) {
-                $DroppedData = $_.Data
-                Set-AppIcon { Get-ImageFromDataObject $DroppedData }
-            }
-            $_.Handled = $true
-        })
-
-    $ClearButton.add_click({
+    $IconClearMenuItem.add_Click({
             $AppInfo.Icon = $null
             Show-AppIcon
         })
+    $IconDropArea.add_DragOver({
+            $_.Effects = "Copy"
+            $_.Handled = $true
+        })
+    $IconDropArea.add_Drop({
+            $DroppedData = $_.Data
+            Set-AppIcon { Get-ImageFromDataObject $DroppedData }
+            $_.Handled = $true
+        })
 
-    #Open the settings dialog and use the saved values. Changed values require a new sign-in
-    $SettingsAction = {
-        param ($Message, $MessageType)
-        $NewSettings = Show-ConnectionSettings $WingetIntunePackagerForm $Script:ConnectionSettings $Message $MessageType
-        if ($NewSettings) {
-            $Changed = @("TenantId", "ClientId", "RedirectUri" | Where-Object { $NewSettings.$_ -cne $Script:ConnectionSettings.$_ })
-            $Script:ConnectionSettings = $NewSettings
-            $Script:ConnectionSettingsError = $null
-            if ($ConnectionStatusTextBlock.Tag -ne "Ok") {
-                Show-ConnectionStatus
-            }
-            elseif ($Changed) {
-                Show-ConnectionStatus -Message "Not connected. The settings have changed."
-            }
-        }
-    }
-    $SettingsButton.add_click({
+    $OpenIntuneButton.add_Click({
+            Open-Url $Wizard.CreatedAppUrl
+        })
+
+    #Account menu
+    $AccountButton.add_Click({
+            #The sign-in may have expired since the last update
+            Show-ConnectionStatus
+            Open-ButtonMenu $AccountButton
+        })
+    $SignInMenuItem.add_Click({
+            Connect-Intune | Out-Null
+        })
+    $SwitchAccountMenuItem.add_Click({
+            Connect-Intune -DifferentAccount | Out-Null
+        })
+    $SignOutMenuItem.add_Click({
+            Disconnect-Intune
+        })
+    $SettingsMenuItem.add_Click({
             if ($Script:ConnectionSettingsError) {
-                & $SettingsAction $Script:ConnectionSettingsError "Error"
+                Edit-ConnectionSettings $Script:ConnectionSettingsError "Error"
             }
-            elseif ($ConnectionStatusTextBlock.Tag -eq "Ok") {
-                & $SettingsAction "You are connected. If you save different values, you have to connect again." "Warning"
+            elseif (Test-IntuneConnection) {
+                Edit-ConnectionSettings "You are signed in. If you save different values, you have to sign in again." "Warning"
             }
             else {
-                & $SettingsAction
+                Edit-ConnectionSettings
             }
-        })
-
-    $ConnectButtonAction = {
-        if ($Script:ConnectionSettingsError) {
-            & $SettingsAction $Script:ConnectionSettingsError "Error"
-            return
-        }
-        if ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
-            & $SettingsAction "Enter the connection settings first. You can connect once they are saved." "Warning"
-            return
-        }
-        Start-PopUp "Connecting..."
-        $ConnectionStatus = Connect-MSIntuneGraph -TenantID $Script:ConnectionSettings.TenantId -ClientID $Script:ConnectionSettings.ClientId -RedirectUri $Script:ConnectionSettings.RedirectUri
-        Show-ConnectionStatus -ExpiresOn $ConnectionStatus.ExpiresOn
-        Close-PopUp
-    }
-    $ConnectButton.add_click({
-            & $ConnectButtonAction
-        })
-
-    $HelpWhitelistLabel.Add_PreviewMouseDown({
-            Open-Url "https://github.com/Romanitho/Winget-AutoUpdate#configurations"
-        })
-
-    $CreateButton.add_click({
-            Start-PopUp "Creating app to Intune... Please wait"
-            $AppConfig = $($AppInfo.id)
-            $InstallUserContext = "system"
-            if ($VersionTextBox.Text) {
-                $AppConfig += " --version $($VersionTextBox.Text)"
-            }
-            if ($OverrideTextBox.Text) {
-                $AppConfig += " --override \""$($OverrideTextBox.Text)\"""
-            }
-            $InstallCmd = """%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1 -AppIDs ""$AppConfig"""
-            if ($WhitelistCheckbox.IsChecked) {
-                $InstallCmd += " -WAUWhiteList"
-            }
-            if ($InstallUserContextCheckbox.IsChecked) {
-                $InstallUserContext = "user"
-            }
-            $Win32AppArgs = @{
-                "Description"          = $IntuneDescriptionTextBox.Text
-                "AppVersion"           = $VersionTextBox.Text
-                "Notes"                = $WIGithubLink
-                "InstallCommandLine"   = $InstallCmd
-                "UninstallCommandLine" = """%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1 -AppIDs ""$($AppInfo.id)"" -Uninstall"
-                "Verbose"              = $false
-                "AllowAvailableUninstall" = $AllowUninstallCheckbox.IsChecked
-                "InstallExperience" = $InstallUserContext
-            }
-            Invoke-IntunePackage $Win32AppArgs -WarningVariable warning
-
-            if (-not $warning) {
-                $AppInfo = @()
-                $SearchTextBox.Text = ""
-                $IDComboBox.Text = ""
-                $IDComboBox.Items.Clear()
-                $VersionTextBox.Text = ""
-                $OverrideTextBox.Text = ""
-                $IntuneDescriptionTextBox.Text = ""
-                $WhitelistCheckbox.IsChecked = $false
-                $AllowUninstallCheckbox.IsChecked = $false
-                $InstallUserContextCheckbox.IsChecked = $false
-                $CreateButton.IsEnabled = $false
-                Reset-IconPreview
-                Close-PopUp
-            }
-
-            if ($warning) {
-                Start-PopUp (@($warning) -join "`n")
-            }
-        })
-
-    $GithubLinkLabel.Add_PreviewMouseDown({
-            Open-Url "https://github.com/Romanitho/WingetIntunePackager"
-        })
-
-    $CloseButton.add_click({
-            $WingetIntunePackagerForm.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-            $WingetIntunePackagerForm.Close()
         })
 
     # Load the connection settings at startup. If this fails, the settings dialog shows the reason
@@ -378,38 +534,653 @@ function Start-InstallGUI {
         $Script:ConnectionSettings = New-ConnectionSettings
         $Script:ConnectionSettingsError = $_.Exception.Message
     }
-    Show-ConnectionStatus
+    Show-WizardPage "Select"
 
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null
-    $WingetIntunePackagerForm = $null
+    "Search", "AppInfo", "VersionInfo", "Versions" | ForEach-Object { Stop-BackgroundTask $_ }
 }
 
-#Show in the main window whether the user is connected. Create needs a connection and a checked app
-function Show-ConnectionStatus {
-    param ($ExpiresOn, $Message = "Not connected")
+### WIZARD FUNCTIONS ###
 
-    if ($ExpiresOn) {
-        $ConnectionStatusTextBlock.Text = "Connected"
-        $ConnectionStatusTextBlock.Foreground = "#FF0B6A0B"
-        $ConnectionStatusTextBlock.Tag = "Ok"
-        $ConnectionDetailsTextBlock.Text = "Connection expires on: $($ExpiresOn.ToLocalTime())"
+function Show-WizardPage ($Page) {
+
+    $Wizard.Page = $Page
+    foreach ($Name in "Select", "Loading", "Details", "Review", "Creating", "Done") {
+        (Get-Variable "${Name}Page" -ValueOnly).Visibility = if ($Name -eq $Page) { "Visible" } else { "Collapsed" }
+    }
+    $LoadingBar.IsIndeterminate = $Page -eq "Loading"
+    $CreatingBar.IsIndeterminate = $Page -eq "Creating"
+
+    #Steps on the left: finished steps get a check mark, the current step is highlighted
+    $CurrentStep = @{ Select = 0; Loading = 1; Details = 1; Review = 2; Creating = 2; Done = 3 }[$Page]
+    $StepIndex = 0
+    foreach ($Step in @($SelectStep, "Select app"), @($DetailsStep, "App details"), @($CreateStep, "Create in Intune")) {
+        $Label, $Text = $Step
+        $IsCurrent = $StepIndex -eq $CurrentStep
+        $Label.Content = if ($StepIndex -lt $CurrentStep) { "$([char]0x2713) $Text" } else { $Text }
+        $Label.FontWeight = if ($IsCurrent) { "SemiBold" } else { "Normal" }
+        $Label.Foreground = if ($IsCurrent) { "White" } else { "#FF3B3B3B" }
+        $Label.Background = if ($IsCurrent) { "#FF0067C0" } else { "Transparent" }
+        $StepIndex++
+    }
+
+    if ($Page -eq "Review") {
+        Show-Review
+    }
+    Show-ConnectionStatus
+    Update-WizardButton
+    switch ($Page) {
+        "Select" { $SearchBox.Focus() | Out-Null }
+        "Details" { $NameBox.Focus() | Out-Null }
+    }
+}
+
+function Update-WizardButton {
+
+    $Problem = ""
+    if ($Wizard.Page -eq "Details" -and !$Wizard.LoadingVersion) {
+        $Problem = Test-AppDetail
+        $DetailsStatus.Foreground = "#FFA4262C"
+        $DetailsStatus.Text = "$Problem $($Wizard.VersionMessage)".Trim()
+    }
+    $BackButton.Visibility = if ($Wizard.Page -in "Creating", "Done") { "Collapsed" } else { "Visible" }
+    $BackButton.IsEnabled = $Wizard.Page -ne "Select"
+    $NextButton.Visibility = if ($Wizard.Page -eq "Creating") { "Collapsed" } else { "Visible" }
+    $NextButton.Content = switch ($Wizard.Page) {
+        "Review" { if ($ReviewMessage.Visibility -eq "Visible") { "Try again" } else { "Create in Intune" } }
+        "Done" { "Add another app" }
+        default { "Next" }
+    }
+    $NextButton.IsEnabled = switch ($Wizard.Page) {
+        "Select" { $null -ne $ResultList.SelectedItem }
+        "Loading" { $false }
+        "Details" { !$Problem -and !$Wizard.LoadingVersion }
+        default { $true }
+    }
+    #Enter must not create an app by accident
+    $NextButton.IsDefault = $Wizard.Page -in "Select", "Details"
+    $CloseButton.IsEnabled = $Wizard.Page -ne "Creating"
+    $AccountButton.IsEnabled = $Wizard.Page -ne "Creating"
+}
+
+#Returns what is missing or invalid in the app details, or an empty string
+function Test-AppDetail {
+
+    foreach ($Field in @($NameBox, "a name"), @($PublisherBox, "a publisher"), @($DescriptionBox, "a description")) {
+        if ([string]::IsNullOrWhiteSpace($Field[0].Text)) {
+            return "Enter $($Field[1]). Intune requires it."
+        }
+    }
+    foreach ($Field in @($InformationUrlBox, "information URL"), @($PrivacyUrlBox, "privacy URL")) {
+        if ($Field[0].Text.Trim() -and $Field[0].Text.Trim() -notmatch '^https?://[^\s/]+\.[^\s]+$') {
+            return "The $($Field[1]) must start with http:// or https://."
+        }
+    }
+    return ""
+}
+
+function Open-ButtonMenu ($Button) {
+
+    $Button.ContextMenu.PlacementTarget = $Button
+    $Button.ContextMenu.Placement = "Bottom"
+    $Button.ContextMenu.IsOpen = $true
+}
+
+#Show a colored message, or hide it if there is no text
+function Show-Message ($Border, $Text, $Type = "Error") {
+
+    $Colors = @{ Info = "#FFE5F1FB", "#FF0067C0"; Warning = "#FFFFF4CE", "#FFC9A500"; Error = "#FFFDE7E9", "#FFA4262C" }
+    $TextBlock = if ($Border.Child -is [System.Windows.Controls.ScrollViewer]) { $Border.Child.Content } else { $Border.Child }
+    $TextBlock.Text = $Text
+    if ($Text) {
+        $Border.Background, $Border.BorderBrush = $Colors[$Type]
+        $Border.Visibility = "Visible"
     }
     else {
-        $ConnectionStatusTextBlock.Text = $Message
-        $ConnectionStatusTextBlock.Foreground = "#FFA4262C"
-        $ConnectionStatusTextBlock.Tag = $null
-        if ($Script:ConnectionSettingsError) {
-            $ConnectionDetailsTextBlock.Text = "The connection settings could not be read. Select Settings for details."
+        $Border.Visibility = "Collapsed"
+    }
+}
+
+function Start-AppSearch {
+
+    $SearchText = $SearchBox.Text.Trim()
+    if ($SearchText.Length -lt 2) {
+        Show-Message $SelectMessage "Enter at least 2 characters." "Warning"
+        return
+    }
+    Show-Message $SelectMessage
+    $ResultPanel.Visibility = "Hidden"
+    $ResultList.ItemsSource = $null
+    $SearchStatus.Text = "Searching..."
+    Start-BackgroundTask "Search" { param ($SearchText) Get-WingetAppList $SearchText } @{ SearchText = $SearchText } {
+        param ($Result, $ErrorText)
+        $Apps = @($Result)
+        $SearchStatus.Text = ""
+        if (!$Apps -and $ErrorText) {
+            Show-Message $SelectMessage "The search failed. $ErrorText"
         }
-        elseif ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
-            $ConnectionDetailsTextBlock.Text = "The connection settings are missing or incomplete."
+        elseif (!$Apps) {
+            Show-Message $SelectMessage "No app found. Try a shorter name or the exact winget ID." "Warning"
         }
         else {
-            $ConnectionDetailsTextBlock.Text = "Select Connect to sign in to tenant $($Script:ConnectionSettings.TenantId)"
+            $SearchStatus.Text = if ($Apps.Count -eq 1) { "1 app found" } else { "$($Apps.Count) apps found" }
+            $ResultList.ItemsSource = $Apps
+            $ResultList.SelectedIndex = 0
+            $ResultPanel.Visibility = "Visible"
+        }
+        Update-WizardButton
+    }
+}
+
+#Load the details of the selected app. If it is already loaded, keep the changes of the user
+function Open-SelectedApp {
+
+    $Selected = $ResultList.SelectedItem
+    if (!$Selected) {
+        return
+    }
+    if ($AppInfo.ID -and $AppInfo.ID -eq $Selected.Id) {
+        Show-WizardPage "Details"
+        return
+    }
+    Show-Message $SelectMessage
+    $LoadingTitle.Text = $Selected.Name
+    Show-WizardPage "Loading"
+    Start-BackgroundTask "AppInfo" { param ($AppID) Get-WingetAppInfo $AppID } @{ AppID = $Selected.Id } {
+        param ($Result, $ErrorText)
+        $NewAppInfo = @($Result)[0]
+        if (!$NewAppInfo.ID) {
+            Show-Message $SelectMessage "The details could not be loaded. $ErrorText".Trim()
+            Show-WizardPage "Select"
+            return
+        }
+        #Without a manifest, the search result has a better name than the ID
+        if ($NewAppInfo.PackageName -eq $NewAppInfo.ID) {
+            $NewAppInfo.PackageName = $ResultList.SelectedItem.Name
+        }
+        Reset-AppDetail
+        $Script:AppInfo = $NewAppInfo
+        $AppInfo.LatestVersion = $NewAppInfo.Version
+        Set-AppDetail $NewAppInfo
+        Set-VersionList
+        Show-WizardPage "Details"
+        #The list of all versions is not needed right away, so do not wait for it
+        Start-BackgroundTask "Versions" { param ($AppID) Get-WingetAppVersion $AppID } @{ AppID = $NewAppInfo.ID } {
+            param ($Result)
+            Set-VersionList @($Result)
         }
     }
-    $CreateButton.IsEnabled = $ConnectionStatusTextBlock.Tag -eq "Ok" -and $IDComboBox.Tag -eq "Ok"
+}
+
+#Show loaded details. Keep fields that the user has changed, and values that the loaded version does not have
+function Set-AppDetail ($NewAppInfo) {
+
+    $Description = if ($NewAppInfo.Description) { $NewAppInfo.Description } else { $NewAppInfo.ShortDescription }
+    $Values = @(
+        , @($NameBox, $NewAppInfo.PackageName)
+        , @($PublisherBox, $NewAppInfo.Publisher)
+        , @($DescriptionBox, $Description)
+        , @($InformationUrlBox, $NewAppInfo.PackageUrl)
+        , @($PrivacyUrlBox, $NewAppInfo.PrivacyUrl)
+    )
+    foreach ($Value in $Values) {
+        $Box, $Text = $Value
+        if ($Text -and $Box.Text -ceq "$($Wizard.Loaded[$Box.Name])") {
+            $Box.Text = "$Text"
+            $Wizard.Loaded[$Box.Name] = $Box.Text
+        }
+    }
+    $IsFirstLoad = $AppInfo -eq $NewAppInfo
+    if ($IsFirstLoad -or ($NewAppInfo.Icon -and $AppInfo.Icon -eq $Wizard.Loaded.Icon)) {
+        $AppInfo.Icon = $NewAppInfo.Icon
+        $Wizard.Loaded.Icon = $NewAppInfo.Icon
+        Show-AppIcon $NewAppInfo.IconMessage
+    }
+}
+
+#Fill the version list and keep the selected version
+function Set-VersionList ($Versions) {
+
+    $Selected = if ($VersionBox.SelectedItem) { $VersionBox.SelectedItem.Tag } else { "" }
+    $Wizard.FillingVersions = $true
+    try {
+        $VersionBox.Items.Clear()
+        foreach ($Version in @("") + @(@($AppInfo.LatestVersion) + @($Versions) | Where-Object { $_ } | Select-Object -Unique)) {
+            $Item = New-Object System.Windows.Controls.ComboBoxItem
+            $Item.Content = if ($Version) { "Only $Version" } else { "Always the latest (now $($AppInfo.LatestVersion))" }
+            $Item.Tag = $Version
+            $VersionBox.Items.Add($Item) | Out-Null
+            if ($Version -eq $Selected) {
+                $VersionBox.SelectedItem = $Item
+            }
+        }
+    }
+    finally {
+        $Wizard.FillingVersions = $false
+    }
+}
+
+#Versions can have different details, so load them again after another version was selected
+function Start-VersionInfo {
+
+    $Version = $VersionBox.SelectedItem.Tag
+    if (!$Version) {
+        $Version = $AppInfo.LatestVersion
+    }
+    $Wizard.LoadingVersion = $true
+    $Wizard.VersionMessage = ""
+    $DetailsStatus.Foreground = "#FF3B3B3B"
+    $DetailsStatus.Text = "Loading the details of version $Version..."
+    Update-WizardButton
+    Start-BackgroundTask "VersionInfo" { param ($AppID, $Version) Get-WingetAppInfo $AppID $Version } @{ AppID = $AppInfo.ID; Version = $Version } {
+        param ($Result)
+        $NewAppInfo = @($Result)[0]
+        $Wizard.LoadingVersion = $false
+        if ($NewAppInfo.ID) {
+            #The ID as name only means that there is no manifest
+            if ($NewAppInfo.PackageName -eq $NewAppInfo.ID) {
+                $NewAppInfo.PackageName = ""
+            }
+            Set-AppDetail $NewAppInfo
+            if ($NewAppInfo.Author) {
+                $AppInfo.Author = $NewAppInfo.Author
+            }
+        }
+        else {
+            $Wizard.VersionMessage = "The details of this version could not be loaded, so nothing was changed."
+        }
+        Update-WizardButton
+    }
+}
+
+function Reset-AppDetail {
+
+    Stop-BackgroundTask "Versions"
+    Stop-BackgroundTask "VersionInfo"
+    $Script:AppInfo = @{}
+    $Wizard.Loaded = @{}
+    $Wizard.LoadingVersion = $false
+    $Wizard.VersionMessage = ""
+    foreach ($Box in $NameBox, $PublisherBox, $DescriptionBox, $InformationUrlBox, $PrivacyUrlBox, $OverrideBox) {
+        $Box.Text = ""
+    }
+    foreach ($Checkbox in $WhitelistCheckbox, $AllowUninstallCheckbox, $InstallUserContextCheckbox) {
+        $Checkbox.IsChecked = $false
+    }
+    $Wizard.FillingVersions = $true
+    $VersionBox.Items.Clear()
+    $Wizard.FillingVersions = $false
+    Show-Message $ReviewMessage
+}
+
+function Reset-Wizard {
+
+    Reset-AppDetail
+    $SearchBox.Text = ""
+    $SearchStatus.Text = ""
+    $ResultList.ItemsSource = $null
+    $ResultPanel.Visibility = "Hidden"
+    Show-WizardPage "Select"
+}
+
+function Show-Review {
+
+    $ReviewName.Text = $NameBox.Text
+    $ReviewPublisher.Text = $PublisherBox.Text
+    $ReviewId.Text = $AppInfo.ID
+    $ReviewVersion.Text = $VersionBox.SelectedItem.Content
+    $ReviewArguments.Text = if ($OverrideBox.Text.Trim()) { $OverrideBox.Text.Trim() } else { "None" }
+    $ReviewContext.Text = if ($InstallUserContextCheckbox.IsChecked) { "User" } else { "System" }
+    $Options = @(
+        if ($AllowUninstallCheckbox.IsChecked) { "Allow uninstall" }
+        if ($WhitelistCheckbox.IsChecked) { "WAU allow list" }
+    )
+    $ReviewOptions.Text = if ($Options) { $Options -join ", " } else { "None" }
+    $ReviewIcon.Source = $AppIcon.Source
+    $ReviewIcon.Visibility = if ($AppIcon.Source) { "Visible" } else { "Collapsed" }
+}
+
+#Everything Intune needs, taken from the app details
+function Get-Win32AppArgument {
+
+    $Version = $VersionBox.SelectedItem.Tag
+    $AppConfig = $AppInfo.ID
+    if ($Version) {
+        $AppConfig += " --version $Version"
+    }
+    if ($OverrideBox.Text.Trim()) {
+        $AppConfig += " --override \""$($OverrideBox.Text.Trim())\"""
+    }
+    $PowerShellCmd = """%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1"
+    $InstallCmd = "$PowerShellCmd -AppIDs ""$AppConfig"""
+    if ($WhitelistCheckbox.IsChecked) {
+        $InstallCmd += " -WAUWhiteList"
+    }
+    $Win32AppArgs = @{
+        DisplayName             = $NameBox.Text.Trim()
+        Publisher               = $PublisherBox.Text.Trim()
+        Description             = $DescriptionBox.Text.Trim()
+        AppVersion              = $Version
+        Notes                   = $WIGithubLink
+        InstallCommandLine      = $InstallCmd
+        UninstallCommandLine    = "$PowerShellCmd -AppIDs ""$($AppInfo.ID)"" -Uninstall"
+        InstallExperience       = if ($InstallUserContextCheckbox.IsChecked) { "user" } else { "system" }
+        AllowAvailableUninstall = $AllowUninstallCheckbox.IsChecked
+        RestartBehavior         = "suppress"
+        Verbose                 = $false
+    }
+    if ($InformationUrlBox.Text.Trim()) {
+        $Win32AppArgs.InformationURL = $InformationUrlBox.Text.Trim()
+    }
+    if ($PrivacyUrlBox.Text.Trim()) {
+        $Win32AppArgs.PrivacyURL = $PrivacyUrlBox.Text.Trim()
+    }
+    if ($AppInfo.Author) {
+        $Win32AppArgs.Developer = $AppInfo.Author
+    }
+    $Win32AppArgs
+}
+
+#Ask for the settings and the sign-in if they are missing, then create the app
+function Start-AppCreation {
+
+    Show-Message $ReviewMessage
+    Update-WizardButton
+    if ($Script:ConnectionSettingsError) {
+        Edit-ConnectionSettings $Script:ConnectionSettingsError "Error"
+    }
+    elseif ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
+        Edit-ConnectionSettings "Enter the connection settings first. After you save them, you sign in and the app is created." "Info"
+    }
+    if ($Script:ConnectionSettingsError -or (Test-ConnectionSettings $Script:ConnectionSettings).Count) {
+        #The user has canceled the settings
+        return
+    }
+    #The Intune module stops if the token expires within 10 minutes
+    if (!(Test-IntuneConnection 20) -and !(Connect-Intune -Quiet)) {
+        Show-Message $ReviewMessage "You are not signed in, so the app was not created. Your entries are still here.`n$SignInError" "Warning"
+        Update-WizardButton
+        return
+    }
+
+    $CreatingTitle.Text = "Creating $($NameBox.Text)"
+    Show-CreationStatus $PrepareStatus "Running"
+    Show-CreationStatus $UploadStatus "Waiting"
+    Show-WizardPage "Creating"
+    Start-BackgroundTask "Create" { param ($AppID) New-WingetInstallPackage $AppID } @{ AppID = $AppInfo.ID } {
+        param ($Result, $ErrorText)
+        $Package = @($Result)[-1]
+        if (!$Package.IntuneWinFile) {
+            Stop-AppCreation $ErrorText
+            return
+        }
+        Show-CreationStatus $PrepareStatus "Done"
+        Show-CreationStatus $UploadStatus "Running"
+        $TaskParameters = @{
+            Package      = $Package
+            IconFile     = $AppInfo.Icon
+            Win32AppArgs = Get-Win32AppArgument
+            Token        = Get-IntuneToken
+        }
+        Start-BackgroundTask "Create" {
+            param ($Package, $IconFile, $Win32AppArgs, $Token)
+            Set-IntuneToken $Token
+            New-IntuneApp $Package $IconFile $Win32AppArgs
+        } $TaskParameters {
+            param ($Result, $ErrorText)
+            $CreatedApp = @($Result | Where-Object { $_.id })[-1]
+            if ($CreatedApp) {
+                Complete-AppCreation $CreatedApp $ErrorText
+            }
+            else {
+                Stop-AppCreation "$ErrorText`nIf the app already appears in Intune, it is incomplete. Delete it there before you try again."
+            }
+        }
+    }
+}
+
+function Show-CreationStatus ($TextBlock, $Status) {
+
+    $TextBlock.Text = if ($Status -eq "Running") { "Running..." } else { $Status }
+    $TextBlock.Foreground = @{ Done = "#FF0B6A0B"; Running = "#FF0058A6"; Waiting = "#FF595959" }[$Status]
+}
+
+#Back to the summary, all entries are kept
+function Stop-AppCreation ($ErrorText) {
+
+    Show-Message $ReviewMessage "The app was not created. Your entries are still here, so you can try again.`n$("$ErrorText".Trim())"
+    Show-WizardPage "Review"
+}
+
+function Complete-AppCreation ($CreatedApp, $Warnings) {
+
+    $Wizard.CreatedAppUrl = "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/SettingsMenu/~/0/appId/$($CreatedApp.id)"
+    $DoneTitle.Text = "$($NameBox.Text) is in Intune"
+    $DoneName.Text = $NameBox.Text
+    $DoneDetails.Text = "Created by $($Script:Connection.Account)"
+    $DoneIcon.Source = $AppIcon.Source
+    $DoneIcon.Visibility = if ($AppIcon.Source) { "Visible" } else { "Collapsed" }
+    Show-Message $DoneMessage $Warnings "Warning"
+    Show-WizardPage "Done"
+}
+
+### INTUNE CONNECTION ###
+
+#Returns whether the sign-in is valid for at least the given time
+function Test-IntuneConnection ($Minutes = 0) {
+
+    $null -ne $Script:Connection -and $Script:Connection.ExpiresOn -gt [datetime]::UtcNow.AddMinutes($Minutes)
+}
+
+#Show the account and what Create in Intune will do next
+function Show-ConnectionStatus {
+
+    $IsSetUp = !$Script:ConnectionSettingsError -and !(Test-ConnectionSettings $Script:ConnectionSettings).Count
+    $IsSignedIn = Test-IntuneConnection
+    if ($IsSignedIn) {
+        $Account = $Script:Connection.Account
+        $AccountText.Text = $Account
+        $AccountDot.Fill = "#FF0B6A0B"
+        $AccountMenuTitle.Text = $Account
+        $AccountMenuDetails.Text = "Signed in until $($Script:Connection.ExpiresOn.ToLocalTime().ToString('t'))"
+        $ConnectionTitle.Text = "Ready to create"
+        $ConnectionTitle.Foreground = "#FF0B6A0B"
+        $ConnectionDetails.Text = "Signed in as $Account."
+    }
+    elseif ($IsSetUp) {
+        $AccountText.Text = "Not signed in"
+        $AccountDot.Fill = "#FFC9A500"
+        $AccountMenuTitle.Text = "Not signed in"
+        $AccountMenuDetails.Text = "You are asked to sign in when needed"
+        $ConnectionTitle.Text = "Not signed in yet"
+        $ConnectionTitle.Foreground = "#FF8A4B00"
+        $ConnectionDetails.Text = "You sign in when you select Create in Intune. The app is then created right away."
+    }
+    else {
+        $AccountText.Text = "Not set up"
+        $AccountDot.Fill = "#FF8A8A8A"
+        $AccountMenuTitle.Text = "No connection set up yet"
+        $AccountMenuDetails.Text = "You are asked for the settings when needed"
+        $ConnectionTitle.Text = "Connection not set up yet"
+        $ConnectionTitle.Foreground = "#FF8A4B00"
+        $ConnectionDetails.Text = "Create in Intune first asks for the connection settings and the sign-in. Your entries are kept."
+    }
+    $SignInMenuItem.Visibility = if ($IsSetUp -and !$IsSignedIn) { "Visible" } else { "Collapsed" }
+    $SwitchAccountMenuItem.Visibility = if ($IsSignedIn) { "Visible" } else { "Collapsed" }
+    $SignOutMenuItem.Visibility = $SwitchAccountMenuItem.Visibility
+}
+
+#Open the settings dialog and use the saved values. Changed values require a new sign-in
+function Edit-ConnectionSettings ($Message, $MessageType) {
+
+    $NewSettings = Show-ConnectionSettings $WingetIntunePackagerForm $Script:ConnectionSettings $Message $MessageType
+    if ($NewSettings) {
+        $Changed = @("TenantId", "ClientId", "RedirectUri" | Where-Object { $NewSettings.$_ -cne $Script:ConnectionSettings.$_ })
+        $Script:ConnectionSettings = $NewSettings
+        $Script:ConnectionSettingsError = $null
+        if ($Changed) {
+            Disconnect-Intune
+        }
+    }
+    Show-ConnectionStatus
+}
+
+#Sign in and return whether it worked. If the user cancels, an existing sign-in stays valid. Quiet does not show the
+#error, the caller finds it in $SignInError
+function Connect-Intune ([switch]$DifferentAccount, [switch]$Quiet) {
+
+    #The sign-in blocks the window, so show the text before it starts
+    $AccountText.Text = "Signing in..."
+    $WingetIntunePackagerForm.Dispatcher.Invoke([action] {}, "Render")
+
+    $Arguments = @{
+        TenantID        = $Script:ConnectionSettings.TenantId
+        ClientID        = $Script:ConnectionSettings.ClientId
+        RedirectUri     = $Script:ConnectionSettings.RedirectUri
+        WarningAction   = "SilentlyContinue"
+        WarningVariable = "SignInWarning"
+    }
+    $Header = $null
+    $Script:SignInError = ""
+    try {
+        if ($DifferentAccount) {
+            #The module always renews the token of the first account it remembers
+            Clear-MsalTokenCache
+        }
+        elseif ($Script:Connection) {
+            #Get a token with the full lifetime, without asking the user
+            $Header = Connect-MSIntuneGraph @Arguments -Refresh
+        }
+        if (!$Header) {
+            #Interactive shows the account selection
+            $Interactive = $DifferentAccount -or $Script:AskForAccount -or (Test-IntuneConnection)
+            $Header = Connect-MSIntuneGraph @Arguments -Interactive:$Interactive
+        }
+        $Script:SignInError = "$(@($SignInWarning)[-1])"
+    }
+    catch {
+        $Script:SignInError = $_.Exception.Message
+    }
+    if ($Header.ExpiresOn) {
+        $Script:Connection = @{ Account = $Global:AccessToken.Account.Username; ExpiresOn = $Header.ExpiresOn }
+        $Script:AskForAccount = $false
+    }
+    elseif (!$Quiet -and $SignInError -and $SignInError -notmatch 'cancell?ed') {
+        [System.Windows.MessageBox]::Show($WingetIntunePackagerForm, "The sign-in did not work.`n`n$SignInError", "Winget Intune Packager", "OK", "Warning") | Out-Null
+    }
+    Show-ConnectionStatus
+    Update-WizardButton
+    return [bool]$Header.ExpiresOn
+}
+
+#Forget the account and the token
+function Disconnect-Intune {
+
+    Clear-MsalTokenCache
+    $Global:AccessToken = $null
+    $Global:AuthenticationHeader = $null
+    $Global:AccessTokenTenantID = $null
+    $Script:Connection = $null
+    $Script:AskForAccount = $true
+    Show-ConnectionStatus
+}
+
+#The Intune module keeps the token in global variables, which a background task cannot see
+function Get-IntuneToken {
+
+    @{
+        AccessToken          = $Global:AccessToken
+        AuthenticationHeader = $Global:AuthenticationHeader
+        AccessTokenTenantID  = $Global:AccessTokenTenantID
+    }
+}
+
+function Set-IntuneToken ($Token) {
+
+    foreach ($Name in $Token.Keys) {
+        Set-Variable -Name $Name -Value $Token[$Name] -Scope Global
+    }
+}
+
+### BACKGROUND TASKS ###
+
+#Run a script block in its own runspace, so that the window stays responsive. OnCompleted runs in the window with the
+#output and the errors and warnings as text. A new task replaces a running task with the same name
+function Start-BackgroundTask ($Name, [scriptblock]$ScriptBlock, [hashtable]$Parameters, [scriptblock]$OnCompleted) {
+
+    if (!$Script:BackgroundTasks) {
+        $Script:BackgroundTasks = New-Object System.Collections.ArrayList
+        $Script:BackgroundTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $BackgroundTimer.Interval = [timespan]::FromMilliseconds(100)
+        $BackgroundTimer.add_Tick({
+                Complete-BackgroundTask
+            })
+    }
+    Stop-BackgroundTask $Name
+
+    #A new runspace does not know the functions and variables of this script
+    $SessionState = [initialsessionstate]::CreateDefault()
+    $SessionState.ExecutionPolicy = Get-ExecutionPolicy
+    foreach ($Function in $BackgroundFunctions) {
+        $Definition = (Get-Item "Function:$Function").Definition
+        $SessionState.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry $Function, $Definition))
+    }
+    $Variables = @{ ProgressPreference = "SilentlyContinue" }
+    foreach ($Variable in "Winget", "Location", "WingetIntunePackager", "IconDatabaseUrl", "IconCache", "WIGithubLink", "IntuneWin32AppVers") {
+        $Variables[$Variable] = Get-Variable $Variable -ValueOnly
+    }
+    foreach ($Variable in $Variables.Keys) {
+        $SessionState.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry $Variable, $Variables[$Variable], ""))
+    }
+    $Runspace = [runspacefactory]::CreateRunspace($SessionState)
+    $Runspace.ApartmentState = "STA"
+    $Runspace.Open()
+    $PowerShell = [powershell]::Create()
+    $PowerShell.Runspace = $Runspace
+    $PowerShell.AddScript("Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase").AddStatement() | Out-Null
+    $PowerShell.AddScript($ScriptBlock.ToString()).AddParameters($Parameters) | Out-Null
+    $BackgroundTasks.Add(@{
+            Name        = $Name
+            PowerShell  = $PowerShell
+            Handle      = $PowerShell.BeginInvoke()
+            OnCompleted = $OnCompleted
+        }) | Out-Null
+    $BackgroundTimer.Start()
+}
+
+#Ignore the result of a running task. The task itself ends in the background
+function Stop-BackgroundTask ($Name) {
+
+    foreach ($Task in $BackgroundTasks | Where-Object { $_.Name -eq $Name }) {
+        $Task.OnCompleted = $null
+        $Task.PowerShell.BeginStop($null, $null) | Out-Null
+    }
+}
+
+function Complete-BackgroundTask {
+
+    foreach ($Task in @($BackgroundTasks | Where-Object { $_.Handle.IsCompleted })) {
+        $BackgroundTasks.Remove($Task)
+        $Result = $null
+        $Messages = @()
+        try {
+            $Result = $Task.PowerShell.EndInvoke($Task.Handle)
+        }
+        catch {
+            $Messages += $_.Exception.GetBaseException().Message
+        }
+        $Messages += $Task.PowerShell.Streams.Error | ForEach-Object { $_.Exception.Message }
+        $Messages += $Task.PowerShell.Streams.Warning | ForEach-Object { $_.Message }
+        $Task.PowerShell.Runspace.Dispose()
+        $Task.PowerShell.Dispose()
+        if ($Task.OnCompleted) {
+            & $Task.OnCompleted $Result (($Messages | Select-Object -Unique) -join "`n")
+        }
+    }
+    if (!$BackgroundTasks.Count) {
+        $BackgroundTimer.Stop()
+    }
 }
 
 function New-ConnectionSettings ($TenantId, $ClientId, $RedirectUri) {
@@ -497,7 +1268,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
     <StackPanel>
         <StackPanel Margin="20,16,20,18">
             <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
-                <TextBlock Name="MessageText" TextWrapping="Wrap"/>
+                <TextBlock TextWrapping="Wrap"/>
             </Border>
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right"><Hyperlink Name="TenantHelpLink">Where do I find this?</Hyperlink></TextBlock>
@@ -538,16 +1309,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
 
     $ShowMessage = {
         param ($Text, $Type)
-        $Colors = @{ Info = "#FFE5F1FB", "#FF0067C0"; Warning = "#FFFFF4CE", "#FFC9A500"; Error = "#FFFDE7E9", "#FFA4262C" }
-        $Dialog.FindName("MessageText").Text = $Text
-        $MessageBorder = $Dialog.FindName("MessageBorder")
-        if ($Text) {
-            $MessageBorder.Background, $MessageBorder.BorderBrush = $Colors[$Type]
-            $MessageBorder.Visibility = "Visible"
-        }
-        else {
-            $MessageBorder.Visibility = "Collapsed"
-        }
+        Show-Message $Dialog.FindName("MessageBorder") $Text $Type
     }
     $ShowSettings = {
         param ($Values)
@@ -717,24 +1479,18 @@ function Get-WingetCmd {
 
 }
 
+#Search winget and return name, ID and version of each app
 function Get-WingetAppList ($SearchApp) {
-    class Software {
-        [string]$Name
-        [string]$Id
-    }
-
-    #Check if App and Version exists
-    if ($SearchApp.Length -lt "2") {
-        Write-Host "Please enter at least 2 characters"
-        return
-    }
 
     #Search for winget apps
     $AppResult = & $Winget search $SearchApp --accept-source-agreements --source winget
 
     #Start Convertion of winget format to an array. Check if "-----" exists
     if (!($AppResult -match "-----")) {
-        Write-Host "No application found."
+        #winget returns this code if there is no match
+        if ($LASTEXITCODE -notin 0, -1978335212) {
+            throw "winget reported: $(@($AppResult | Where-Object { $_.Trim() })[-1])"
+        }
         return
     }
 
@@ -747,45 +1503,55 @@ function Get-WingetAppList ($SearchApp) {
         $fl++
     }
 
-    $fl = $fl - 1
-
-    #Get header titles
-    $index = $lines[$fl] -split '\s+'
-
-    # Line $fl has the header, we can find char where we find ID and Version
-    $idStart = $lines[$fl].IndexOf($index[1])
-    $versionStart = $lines[$fl].IndexOf($index[2])
+    #The titles depend on the language of winget, so use the column positions: Name, ID, Version and sometimes more
+    $columns = @([regex]::Matches($lines[$fl - 1], '\S+(?: \S+)*') | ForEach-Object { $_.Index })
+    $idStart = $columns[1]
+    $versionStart = $columns[2]
 
     # Now cycle in real package and split accordingly
-    $searchList = @()
-    For ($i = $fl + 2; $i -le $lines.Length; $i++) {
-        $line = $lines[$i]
-        if ($line.Length -gt ($sourceStart + 5)) {
-            $software = [Software]::new()
-            $software.Name = $line.Substring(0, $idStart).TrimEnd()
-            $software.Id = $line.Substring($idStart, $versionStart - $idStart).TrimEnd()
-            #add formated soft to list
-            $searchList += $software
+    foreach ($line in $lines | Select-Object -Skip ($fl + 1)) {
+        if ($line.Length -gt $versionStart) {
+            $versionEnd = if ($columns.Count -gt 3) { [Math]::Min($columns[3], $line.Length) } else { $line.Length }
+            [pscustomobject]@{
+                Name    = $line.Substring(0, $idStart).TrimEnd()
+                Id      = $line.Substring($idStart, $versionStart - $idStart).TrimEnd()
+                Version = $line.Substring($versionStart, $versionEnd - $versionStart).TrimEnd()
+            }
         }
     }
-    return $searchList
 }
 
+#Get all versions of an app, newest first
+function Get-WingetAppVersion ($AppID) {
+
+    $AppResult = & $Winget show --id $AppID --exact --versions --source winget --accept-source-agreements
+    $InList = $false
+    foreach ($Line in $AppResult -split "\r?\n" | Where-Object { $_.Trim() }) {
+        if ($InList) {
+            $Line.Trim()
+        }
+        elseif ($Line.StartsWith("---")) {
+            $InList = $true
+        }
+    }
+}
+
+#Get the details and the icon of an app. Returns nothing if winget does not find the app or the version
 function Get-WingetAppInfo ($AppID, $AppVersion) {
 
-    $Script:AppInfo = @{}
+    #Find-AppIcon adds the icon to this table
+    $AppInfo = @{}
 
     #Search for winget apps
     if ($AppVersion) {
-        $AppResult = & $Winget show $AppID --source winget --version $AppVersion --accept-source-agreements
+        $AppResult = & $Winget show --id $AppID --exact --source winget --version $AppVersion --accept-source-agreements
     }
     else {
-        $AppResult = & $Winget show $AppID --source winget --accept-source-agreements
+        $AppResult = & $Winget show --id $AppID --exact --source winget --accept-source-agreements
     }
 
     #Check if App and Version exists
-    if (!($AppResult.ToLower() -match $AppID.ToLower())) {
-        Write-Host "No application found."
+    if (!($AppResult -match [regex]::Escape("[$AppID]"))) {
         return
     }
 
@@ -794,12 +1560,12 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
 
     #Find the line that contains AppID (should be 1st line)
     $fl = 0
-    while (-not $lines[$fl].ToLower().Contains($AppID.ToLower())) {
+    while ($lines[$fl] -notmatch [regex]::Escape("[$AppID]")) {
         $fl++
     }
 
     #Get App ID
-    $AppInfo.ID = ($lines[$fl] -split "[\[\]]")[1]
+    $AppInfo.ID = ($lines[$fl] -split "[\[\]]")[-2]
 
     #Get App Version
     if (!$AppVersion) {
@@ -810,45 +1576,56 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
     #Get Other App info from online yaml (and in local if exists)
     $AppUrl = ($AppInfo.ID).Replace(".", "/")
     $AppFirstChar = $AppID.Substring(0, 1).ToLower()
-    $url = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/$($AppFirstChar)/$($AppUrl)/$($AppVersion)/$($AppInfo.ID).locale.{0}.yaml"
+    $url = "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/$($AppFirstChar)/$($AppUrl)/$($AppVersion)/$($AppInfo.ID)"
     #Localized manifests can be incomplete, so read en-US first and let the localized values override it
     $OtherInfo = @()
     foreach ($Locale in @("en-US", (Get-UICulture).Name) | Select-Object -Unique) {
         try {
-            $Manifest = Invoke-WebRequest -UseBasicParsing -Uri ($url -f $Locale)
+            $Manifest = Invoke-WebRequest -UseBasicParsing -Uri "$url.locale.$Locale.yaml"
             $OtherInfo += $Manifest.Content -split "\r?\n" | Where-Object { $_ }
         }
         catch {
             Write-Verbose "No $Locale manifest: $_"
         }
     }
+    #Some apps only have a manifest in another language
+    if (!$OtherInfo) {
+        try {
+            $Manifest = Invoke-WebRequest -UseBasicParsing -Uri "$url.yaml"
+            if ($Manifest.Content -match '(?m)^DefaultLocale:\s*(\S+)') {
+                $Manifest = Invoke-WebRequest -UseBasicParsing -Uri "$url.locale.$($Matches[1]).yaml"
+                $OtherInfo = @($Manifest.Content -split "\r?\n" | Where-Object { $_ })
+            }
+        }
+        catch {
+            Write-Verbose "No manifest: $_"
+        }
+    }
 
     #Get App info from manifest
     for ($i = 0; $i -lt $OtherInfo.Count; $i++) {
-        if ($OtherInfo[$i] -like "Publisher:*") {
-            $AppInfo.Publisher = $OtherInfo[$i].Split(":", 2)[1].Trim()
-        }
-        if ($OtherInfo[$i] -like "PackageName:*") {
-            $AppInfo.PackageName = $OtherInfo[$i].Split(":", 2)[1].Trim()
-        }
-        if ($OtherInfo[$i] -like "ShortDescription:*") {
-            $AppInfo.ShortDescription = $OtherInfo[$i].Split(":", 2)[1].Trim()
-        }
-        if ($OtherInfo[$i] -like "Description:*") {
-            $AppInfo.Description = $OtherInfo[$i].Split(":", 2)[1].Trim()
-            while ($OtherInfo[$i + 1].StartsWith(" ")) {
-                $AppInfo.Description += $OtherInfo[$i + 1].Trim() + " "
+        if ($OtherInfo[$i] -match '^(Publisher|PackageName|ShortDescription|Description|PackageUrl|PrivacyUrl|Author):(.*)$') {
+            $Key = $Matches[1]
+            $Value = $Matches[2].Trim()
+            #A block like "Description: |-" starts in the next line. Only "|" keeps the line breaks
+            $Separator = " "
+            if ($Value -match '^([|>])[+-]?\d*$') {
+                $Separator = if ($Matches[1] -eq "|") { "`r`n" } else { " " }
+                $Value = ""
+            }
+            while ($i + 1 -lt $OtherInfo.Count -and $OtherInfo[$i + 1].StartsWith(" ")) {
+                $Value += $Separator + $OtherInfo[$i + 1].Trim()
                 $i++
             }
-        }
-        if ($OtherInfo[$i] -like "PackageUrl:*") {
-            $AppInfo.PackageUrl = $OtherInfo[$i].Split(":", 2)[1].Trim()
-        }
-        if ($OtherInfo[$i] -like "PrivacyUrl:*") {
-            $AppInfo.PrivacyUrl = $OtherInfo[$i].Split(":", 2)[1].Trim()
-        }
-        if ($OtherInfo[$i] -like "Author:*") {
-            $AppInfo.Author = $OtherInfo[$i].Split(":", 2)[1].Trim()
+            $Value = $Value.Trim()
+            #Remove quotes around the value
+            if ($Value -match "^'(.*)'$") {
+                $Value = $Matches[1] -replace "''", "'"
+            }
+            elseif ($Value -match '^"(.*)"$') {
+                $Value = $Matches[1] -replace '\\"', '"'
+            }
+            $AppInfo[$Key] = $Value
         }
     }
 
@@ -858,6 +1635,7 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
 
     #Get app icon
     Find-AppIcon @(Get-ManifestIcon $OtherInfo)
+    return $AppInfo
 }
 
 ### ICON FUNCTIONS ###
@@ -895,21 +1673,22 @@ function Get-ManifestIcon ($ManifestLines) {
 function Get-IconDatabaseUrl ($AppID) {
 
     #Download the database only once per session
-    if (!$Script:IconDatabase) {
+    if (!$IconCache.Database) {
         $Json = (Invoke-WebRequest -UseBasicParsing -Uri $IconDatabaseUrl -TimeoutSec 30).Content
         #Some keys only differ in case, which ConvertFrom-Json only supports with -AsHashtable (PowerShell 7)
         if ($PSVersionTable.PSEdition -eq "Core") {
-            $Script:IconDatabase = ($Json | ConvertFrom-Json -AsHashtable)["icons_and_screenshots"]
+            $IconCache.Database = ($Json | ConvertFrom-Json -AsHashtable)["icons_and_screenshots"]
         }
         else {
             $Serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
             $Serializer.MaxJsonLength = [int]::MaxValue
-            $Script:IconDatabase = $Serializer.DeserializeObject($Json)["icons_and_screenshots"]
+            $IconCache.Database = $Serializer.DeserializeObject($Json)["icons_and_screenshots"]
         }
     }
 
     #Generic entries use the ID without publisher, in lower case and with dashes
     $GenericID = ($AppID -replace '^[^.]+\.', '').ToLowerInvariant() -replace '[._ ]', '-'
+    $IconDatabase = $IconCache.Database
     foreach ($Key in "Winget.$AppID", $AppID, $GenericID) {
         if ($IconDatabase.ContainsKey($Key) -and $IconDatabase[$Key]["icon"]) {
             #Wikimedia only serves thumbnails in fixed sizes, but the database also uses others
@@ -1043,7 +1822,8 @@ function Save-AppIcon ($Image) {
 
     $Encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
     $Encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($Bitmap))
-    $IconFile = "$Location\AppIcon.png"
+    #A background task that is still running must not overwrite the current icon
+    $IconFile = "$Location\AppIcon-$([guid]::NewGuid()).png"
     $FileStream = [System.IO.File]::Create($IconFile)
     try {
         $Encoder.Save($FileStream)
@@ -1080,14 +1860,6 @@ function Show-AppIcon ($Hint = "Drop an image here.") {
     }
 }
 
-function Reset-IconPreview {
-
-    $AppIcon.Source = $null
-    $IconHintTextBlock.Text = ""
-    $IconButton.IsEnabled = $false
-    $ClearButton.IsEnabled = $false
-}
-
 #Create the .intunewin file with the Microsoft Win32 Content Prep Tool
 function New-IntuneWinFile ($Folder, $SetupFile) {
 
@@ -1100,77 +1872,53 @@ function New-IntuneWinFile ($Folder, $SetupFile) {
     & $PrepTool -c $Folder -s $SetupFile -o $Folder -q | Out-Null
 }
 
-function Invoke-IntunePackage () {
-    [CmdletBinding()]
-    param (
-        $Win32AppArgs
-    )
+#Create the package that installs the app with Winget-Install. Returns the paths that New-IntuneApp needs
+function New-WingetInstallPackage ($AppID) {
+
+    $ErrorActionPreference = "Stop"
 
     # Package .intunewin file
     if (!(Test-Path "$Location/Winget-Install*")) {
         Get-GithubRepository $WIGithubLink
     }
     $DetectionScriptPath = (Get-Item "$Location\Winget-Install*").FullName
-    $DetectionScriptFile = "winget-detect.ps1"
-    $DetectionScriptContent = Get-Content "$DetectionScriptPath\$DetectionScriptFile"
-    $DetectionScriptContent[1] = '$AppToDetect = "' + $($AppInfo.id) + '"'
-    $DetectionScriptContent | Set-Content -Path "$DetectionScriptPath\$DetectionScriptFile" -Force
+    $DetectionScriptFile = "$DetectionScriptPath\winget-detect.ps1"
+    $DetectionScriptContent = Get-Content $DetectionScriptFile
+    $DetectionScriptContent[1] = '$AppToDetect = "' + $AppID + '"'
+    $DetectionScriptContent | Set-Content -Path $DetectionScriptFile -Force
     $IntuneWinFile = "$DetectionScriptPath\winget-install.intunewin"
     if (!(Test-Path $IntuneWinFile)) {
         New-IntuneWinFile $DetectionScriptPath "winget-install.ps1"
         if (!(Test-Path $IntuneWinFile)) {
-            Write-Warning "The .intunewin package could not be created."
-            return
+            throw "The .intunewin package could not be created."
         }
     }
+    [pscustomobject]@{
+        IntuneWinFile   = $IntuneWinFile
+        DetectionScript = $DetectionScriptFile
+    }
+}
 
+#Create the app in Intune and return it. The Intune module reports errors as warnings
+function New-IntuneApp ($Package, $IconFile, $Win32AppArgs) {
+
+    Import-Module -Name IntuneWin32App -RequiredVersion $IntuneWin32AppVers
+
+    $Win32AppArgs.FilePath = $Package.IntuneWinFile
     # Create requirement rule for all platforms and Windows 10 2004
-    $RequirementRule = New-IntuneWin32AppRequirementRule -Architecture "All" -MinimumSupportedWindowsRelease "W10_1607"
-
+    $Win32AppArgs.RequirementRule = New-IntuneWin32AppRequirementRule -Architecture "All" -MinimumSupportedWindowsRelease "W10_1607"
     # Create MSI detection rule
-    $DetectionRule = New-IntuneWin32AppDetectionRuleScript -ScriptFile "$DetectionScriptPath\$DetectionScriptFile"
-
+    $Win32AppArgs.DetectionRule = New-IntuneWin32AppDetectionRuleScript -ScriptFile $Package.DetectionScript
     # Convert image file to icon
-
-    if ($AppInfo.Icon) {
-        $Icon = New-IntuneWin32AppIcon -FilePath $AppInfo.Icon
-    }
-
-    # Add parameters to table for the Win32 app
-    $Win32AppArgs.DisplayName = $AppInfo.PackageName
-    $Win32AppArgs.FilePath = $IntuneWinFile
-    $Win32AppArgs.RestartBehavior = "suppress"
-    $Win32AppArgs.DetectionRule = $DetectionRule
-    $Win32AppArgs.RequirementRule = $RequirementRule
-    if ($AppInfo.Publisher) {
-        $Win32AppArgs.Publisher = $AppInfo.Publisher
-    }
-    if ($AppInfo.PackageUrl) {
-        $Win32AppArgs.InformationURL = $AppInfo.PackageUrl.replace("'", "")
-    }
-    if ($AppInfo.PrivacyUrl) {
-        $Win32AppArgs.PrivacyURL = $AppInfo.PrivacyUrl.replace("'", "")
-    }
-    if ($AppInfo.Author) {
-        $Win32AppArgs.Developer = $AppInfo.Author
-    }
-    if ($AppInfo.Icon) {
-        $Win32AppArgs.Icon = $Icon
+    if ($IconFile) {
+        $Win32AppArgs.Icon = New-IntuneWin32AppIcon -FilePath $IconFile
     }
 
     #The module sends the token expiry date as HTTP header. In PowerShell 7, some cultures (e.g. ko-KR) format it with
     #non-ASCII characters, which makes every request fail
-    $Culture = [cultureinfo]::CurrentCulture
-    try {
-        [cultureinfo]::CurrentCulture = [cultureinfo]::InvariantCulture
-        Add-IntuneWin32App @Win32AppArgs -WarningVariable warning -WarningAction SilentlyContinue
-    }
-    finally {
-        [cultureinfo]::CurrentCulture = $Culture
-    }
-    $warning | ForEach-Object {
-        Write-Warning $_
-    }
+    [cultureinfo]::CurrentCulture = [cultureinfo]::InvariantCulture
+    #The output can also contain a renewed token, so only return the app
+    Add-IntuneWin32App @Win32AppArgs | Where-Object { $_.id }
 }
 
 function Get-WIPLatestVersion {
