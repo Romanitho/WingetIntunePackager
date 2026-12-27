@@ -112,6 +112,20 @@ Describe "Get-WingetAppList" {
         $App.Version | Should -BeExactly "2.51.0"
     }
 
+    It "reads names with East Asian characters, which are two columns wide" {
+        $WideName = "$([char]0x4E2D)$([char]0x6587)Git"
+        Mock Invoke-FakeWinget {
+            "Name    ID          Version"
+            "---------------------------"
+            "Git     Git.Git     2.51.0"
+            "$WideName Contoso.Git 1.0"
+        }
+        $List = @(Get-WingetAppList "git")
+        $List.Id | Should -Be "Git.Git", "Contoso.Git"
+        $List[1].Name | Should -BeExactly $WideName
+        $List[1].Version | Should -Be "1.0"
+    }
+
     It "reports an error of winget" {
         Mock Invoke-FakeWinget { $Global:LASTEXITCODE = 5; "Failed to open the source" }
         try {

@@ -1721,7 +1721,9 @@ function Get-WingetAppList ($SearchApp) {
     }
 
     #Split winget output to lines
-    $lines = $AppResult -split "\r?\n" | Where-Object { $_ }
+    #East Asian characters are two columns wide in the output, so add a placeholder after each of them
+    $wide = '[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]'
+    $lines = $AppResult -split "\r?\n" | Where-Object { $_ } | ForEach-Object { $_ -replace $wide, "`$0$([char]0)" }
 
     # Find the line that starts with "------"
     $fl = 0
@@ -1744,7 +1746,7 @@ function Get-WingetAppList ($SearchApp) {
         if ($line.Length -gt $versionStart) {
             $versionEnd = if ($columns.Count -gt 3) { [Math]::Min($columns[3], $line.Length) } else { $line.Length }
             [pscustomobject]@{
-                Name    = $line.Substring(0, $idStart).TrimEnd()
+                Name    = $line.Substring(0, $idStart).Replace("$([char]0)", "").TrimEnd()
                 Id      = $line.Substring($idStart, $versionStart - $idStart).TrimEnd()
                 Version = $line.Substring($versionStart, $versionEnd - $versionStart).TrimEnd()
             }
