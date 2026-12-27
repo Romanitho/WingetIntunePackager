@@ -73,6 +73,8 @@ Describe "Wizard" {
                 Open-TestApp
                 Invoke-Click $NextButton
                 $Wizard.Page | Should -Be "Review"
+                $NextButton.IsDefault | Should -BeFalse
+                $NextButton.IsFocused | Should -BeFalse
                 Invoke-Click $BackButton
                 $Wizard.Page | Should -Be "Details"
                 Invoke-Click $BackButton
@@ -195,7 +197,7 @@ Describe "Wizard" {
                 $DetailsStatus.Text | Should -Be "Enter a name. Intune requires it."
                 $NameBox.Text = "7-Zip"
                 $PrivacyUrlBox.Text = "www.7-zip.org"
-                Test-AppDetail | Should -Be "The privacy URL must start with http:// or https://."
+                Test-AppDetail | Should -Be "Enter a full address as privacy URL, for example https://example.com."
             }
         }
     }
@@ -466,6 +468,33 @@ Describe "Wizard" {
                 $Arguments.AllowAvailableUninstall | Should -BeTrue
                 $Arguments.PrivacyURL | Should -Be "https://example.com/privacy"
                 $Arguments.InstallCommandLine | Should -BeLike '* -AppIDs "7zip.7zip --version 24.09 --override \"/S\"" -WAUWhiteList'
+            }
+        }
+    }
+
+    Describe "Get-Win32AppArgument with quotes" {
+        BeforeAll {
+            Add-Type -Namespace WingetIntunePackagerTests -Name CommandLine -MemberDefinition @'
+[DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+public static string[] Split(string commandLine) {
+    int count;
+    IntPtr list = CommandLineToArgvW(commandLine, out count);
+    string[] result = new string[count];
+    for (int i = 0; i < count; i++) { result[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size)); }
+    return result;
+}
+'@
+        }
+
+        It "passes <_> to the installer" -ForEach '/S', '/S /D="C:\Program Files\X"', '/D=C:\Dir\', '/D="C:\My Dir\" /S', '/D="C:\My Dir\"' {
+            Invoke-WithWizard {
+                Open-TestApp
+                $OverrideBox.Text = $_
+                $Arguments = [WingetIntunePackagerTests.CommandLine]::Split((Get-Win32AppArgument).InstallCommandLine)
+                #Winget-Install adds the value of -AppIDs to the command line of winget
+                $WingetArguments = [WingetIntunePackagerTests.CommandLine]::Split("winget.exe install $($Arguments[-1])")
+                $WingetArguments[-2] | Should -Be "--override"
+                $WingetArguments[-1] | Should -BeExactly $_
             }
         }
     }

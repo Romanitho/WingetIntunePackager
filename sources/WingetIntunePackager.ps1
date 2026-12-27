@@ -70,7 +70,7 @@ function Start-InstallGUI {
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border Name="Face" Background="{TemplateBinding Background}" BorderBrush="#FF0067C0" BorderThickness="1">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -193,9 +193,21 @@ function Start-InstallGUI {
                         </ListView.ItemContainerStyle>
                         <ListView.View>
                             <GridView AllowsColumnReorder="False">
-                                <GridViewColumn Header="Name" Width="235" DisplayMemberBinding="{Binding Name}"/>
-                                <GridViewColumn Header="ID" Width="235" DisplayMemberBinding="{Binding Id}"/>
-                                <GridViewColumn Header="Version" Width="98" DisplayMemberBinding="{Binding Version}"/>
+                                <GridViewColumn Header="Name" Width="225">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="ID" Width="225">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Id}" ToolTip="{Binding Id}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="Version" Width="118">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Version}" ToolTip="{Binding Version}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
                             </GridView>
                         </ListView.View>
                     </ListView>
@@ -573,6 +585,8 @@ function Show-WizardPage ($Page) {
     switch ($Page) {
         "Select" { $SearchBox.Focus() | Out-Null }
         "Details" { $NameBox.Focus() | Out-Null }
+        #Not on the next button, so that Enter does not create the app
+        "Review" { $BackButton.Focus() | Out-Null }
     }
 }
 
@@ -614,7 +628,7 @@ function Test-AppDetail {
     }
     foreach ($Field in @($InformationUrlBox, "information URL"), @($PrivacyUrlBox, "privacy URL")) {
         if ($Field[0].Text.Trim() -and $Field[0].Text.Trim() -notmatch '^https?://[^\s/]+\.[^\s]+$') {
-            return "The $($Field[1]) must start with http:// or https://."
+            return "Enter a full address as $($Field[1]), for example https://example.com."
         }
     }
     return ""
@@ -849,8 +863,10 @@ function Get-Win32AppArgument {
     if ($Version) {
         $AppConfig += " --version $Version"
     }
-    if ($OverrideBox.Text.Trim()) {
-        $AppConfig += " --override \""$($OverrideBox.Text.Trim())\"""
+    #The arguments pass two command lines, so escape quotes, and backslashes before a quote, for both of them
+    $Override = $OverrideBox.Text.Trim() -replace '(\\*)"', '$1$1$1$1\\\"' -replace '(\\+)$', '$1$1$1$1'
+    if ($Override) {
+        $AppConfig += " --override \""$Override\"""
     }
     $PowerShellCmd = """%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1"
     $InstallCmd = "$PowerShellCmd -AppIDs ""$AppConfig"""
