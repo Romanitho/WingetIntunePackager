@@ -610,7 +610,7 @@ function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
                 Save-ConnectionSettings $Entered
             }
             catch {
-                & $ShowMessage "The settings could not be saved:`n$($_.Exception.Message)" "Error"
+                & $ShowMessage "The settings could not be saved:`n$($_.Exception.GetBaseException().Message)" "Error"
                 return
             }
             $State.Result = $Entered
