@@ -299,7 +299,8 @@ Describe "Connection" {
             $Installed.Version = [version]"2.30.0"
             Get-GraphToken $ResultFile "2.39.0"
             $Folder = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "WingetIntunePackager\Modules"
-            $env:PSModulePath.Split(";")[0] | Should -Be $Folder
+            #PowerShell 7 can add its own folders in front. The app itself always uses Windows PowerShell here
+            $env:PSModulePath.Split(";") | Should -Contain $Folder
             Should -Invoke Save-Module -Times 1 -Exactly -ParameterFilter { $MinimumVersion -eq "2.39.0" -and $Path -eq $Folder -and $ErrorAction -eq "Stop" }
         }
 
