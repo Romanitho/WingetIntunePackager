@@ -230,6 +230,21 @@ Describe "Show-EntraAppSelection" {
         $BackgroundCalls.Count | Should -Be 0
     }
 
+    It "scrolls instead of becoming higher than the screen, and keeps the buttons visible" {
+        Mock Get-MicrosoftGraphToken { throw "Application is disabled." }
+        Invoke-WithDialog { Show-EntraAppSelection } {
+            param ($Dialog)
+            $Dialog.MaxHeight | Should -Be ([System.Windows.SystemParameters]::WorkArea.Height)
+            $Dialog.MaxHeight = 400
+            Invoke-Click $Dialog.FindName("FindButton")
+            $Dialog.UpdateLayout()
+            $Dialog.ActualHeight | Should -BeLessOrEqual 400
+            $Dialog.FindName("Scroller").ScrollableHeight | Should -BeGreaterThan 0
+            $Button = $Dialog.FindName("CancelButton")
+            $Button.TransformToAncestor($Dialog.Content).Transform((New-Object System.Windows.Point 0, $Button.ActualHeight)).Y | Should -BeLessOrEqual $Dialog.Content.ActualHeight
+        }
+    }
+
     It "creates an app with the entered name and cannot be closed meanwhile" {
         Invoke-WithDialog { $Returned.Value = Show-EntraAppSelection } {
             param ($Dialog)

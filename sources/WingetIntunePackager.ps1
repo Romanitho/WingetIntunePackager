@@ -1972,51 +1972,55 @@ function Show-EntraAppSelection ($Owner, $TenantId) {
     [xml]$XAML = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     Title="Select or create an Entra app" Width="620" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#FFF0F0F0">
-    <StackPanel>
-        <StackPanel Margin="20,16,20,18">
-            <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
-                <TextBlock Name="MessageText" TextWrapping="Wrap"/>
-            </Border>
-            <TextBlock Text="Select an existing app" FontSize="14" FontWeight="SemiBold"/>
-            <TextBlock Text="Sign in to list the app registrations of your organization that this tool can use. Nothing is changed. The sign-in uses the app Microsoft Graph Command Line Tools with the permissions Application.Read.All and Directory.Read.All. An administrator may have to approve them." TextWrapping="Wrap" Margin="0,4,0,8"/>
-            <Button Name="FindButton" Content="Sign in and list apps" Width="150" Height="24" HorizontalAlignment="Left"/>
-            <ListBox Name="AppList" AutomationProperties.Name="Entra apps" MaxHeight="230" Margin="0,8,0,0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="IsEnabled" Value="{Binding IsSuitable}"/>
-                        <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Margin="4,4">
-                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Text="{Binding ClientId}"/>
-                            <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock Text="Create a new app" FontSize="14" FontWeight="SemiBold" Margin="0,18,0,0"/>
-            <TextBlock Text="Registers an app in Entra with the delegated permission DeviceManagementApps.ReadWrite.All and without a secret. You need the permission to register apps. The sign-in also requests AppRegistration.Create for this." TextWrapping="Wrap" Margin="0,4,0,8"/>
-            <DockPanel>
-                <Button Name="CreateButton" DockPanel.Dock="Right" Content="Create app" Width="100" Height="24" Margin="8,0,0,0"/>
-                <TextBox Name="NameBox" AutomationProperties.Name="Name of the new app" MaxLength="120" Height="24" VerticalContentAlignment="Center"/>
-            </DockPanel>
-            <TextBlock TextWrapping="Wrap" Margin="0,18,0,0">Does your organization block the app from Microsoft? <Hyperlink Name="ManualLink">Register an app in the Entra admin center</Hyperlink></TextBlock>
-        </StackPanel>
-        <Border BorderBrush="#FFD0D0D0" BorderThickness="0,1,0,0" Padding="20,10">
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" BorderBrush="#FFD0D0D0" BorderThickness="0,1,0,0" Padding="20,10">
             <DockPanel LastChildFill="False">
                 <Button Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Width="90" Height="24" Margin="5,0,0,0" IsCancel="True"/>
                 <Button Name="SelectButton" DockPanel.Dock="Right" Content="Select" Width="90" Height="24" IsDefault="True" IsEnabled="False"/>
             </DockPanel>
         </Border>
-    </StackPanel>
+        <ScrollViewer Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="20,16,20,18">
+                <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
+                    <TextBlock Name="MessageText" TextWrapping="Wrap"/>
+                </Border>
+                <TextBlock Text="Select an existing app" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="Sign in to list the app registrations of your organization that this tool can use. Nothing is changed. The sign-in uses the app Microsoft Graph Command Line Tools with the permissions Application.Read.All and Directory.Read.All. An administrator may have to approve them." TextWrapping="Wrap" Margin="0,4,0,8"/>
+                <Button Name="FindButton" Content="Sign in and list apps" Width="150" Height="24" HorizontalAlignment="Left"/>
+                <ListBox Name="AppList" AutomationProperties.Name="Entra apps" MaxHeight="230" Margin="0,8,0,0" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="IsEnabled" Value="{Binding IsSuitable}"/>
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="4,4">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding ClientId}"/>
+                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Text="Create a new app" FontSize="14" FontWeight="SemiBold" Margin="0,18,0,0"/>
+                <TextBlock Text="Registers an app in Entra with the delegated permission DeviceManagementApps.ReadWrite.All and without a secret. You need the permission to register apps. The sign-in also requests AppRegistration.Create for this." TextWrapping="Wrap" Margin="0,4,0,8"/>
+                <DockPanel>
+                    <Button Name="CreateButton" DockPanel.Dock="Right" Content="Create app" Width="100" Height="24" Margin="8,0,0,0"/>
+                    <TextBox Name="NameBox" AutomationProperties.Name="Name of the new app" MaxLength="120" Height="24" VerticalContentAlignment="Center"/>
+                </DockPanel>
+                <TextBlock TextWrapping="Wrap" Margin="0,18,0,0">Does your organization block the app from Microsoft? <Hyperlink Name="ManualLink">Register an app in the Entra admin center</Hyperlink></TextBlock>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </Window>
 '@
     $Dialog = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $XAML))
     $Dialog.Icon = $IconBase64
     $Dialog.Owner = $Owner
+    #A list with a long message is too high for small screens. Then the content scrolls
+    $Dialog.MaxHeight = [System.Windows.SystemParameters]::WorkArea.Height
     $AppList = $Dialog.FindName("AppList")
     $NameBox = $Dialog.FindName("NameBox")
     $NameBox.Text = "WingetIntunePackager"
@@ -2030,6 +2034,7 @@ function Show-EntraAppSelection ($Owner, $TenantId) {
     $ShowMessage = {
         param ($Text, $Type)
         Show-Message $Dialog.FindName("MessageBorder") $Text $Type
+        $Dialog.FindName("Scroller").ScrollToTop()
     }
     #Sign in, unless there is already a token for these permissions. Returns whether there is one
     $SignIn = {
@@ -2140,6 +2145,12 @@ function Show-EntraAppSelection ($Owner, $TenantId) {
     $Dialog.FindName("ManualLink").add_Click({
             & $ShowMessage $ManualText "Info"
             Open-Url "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+        })
+    #The window would only grow downwards, out of the screen
+    $Dialog.add_SizeChanged({
+            if ($Dialog.IsLoaded) {
+                $Dialog.Top = [Math]::Max(0, $Dialog.Top - ($_.NewSize.Height - $_.PreviousSize.Height) / 2)
+            }
         })
     $Dialog.add_Closing({
             #Closing now would lose the client ID of the new app
