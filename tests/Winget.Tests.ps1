@@ -124,6 +124,49 @@ Describe "Get-WingetAppVersion" {
     }
 }
 
+Describe "Get-ManifestRequirement" {
+    It "maps installers for <Installers> to devices with <Devices>" -ForEach @(
+        @{ Installers = "x86"; Devices = "x86", "x64", "arm64" }
+        @{ Installers = "x64"; Devices = "x64" }
+        @{ Installers = "x64", "arm64", "x64"; Devices = "x64", "arm64" }
+        @{ Installers = "neutral"; Devices = "x86", "x64", "arm64" }
+        @{ Installers = "arm64"; Devices = "arm64" }
+    ) {
+        $Lines = @("InstallerType: exe", "Installers:") + @($Installers | ForEach-Object { "- Architecture: $_"; "  InstallerUrl: https://example.com" }) + "ManifestType: installer"
+        $Requirement = Get-ManifestRequirement $Lines
+        $Requirement.Architectures | Should -Be $Devices
+        $Requirement.MinimumBuild | Should -Be 0
+    }
+
+    It "uses the lowest Windows version of all installers" {
+        $Requirement = Get-ManifestRequirement @(
+            "MinimumOSVersion: 10.0.22000.0"
+            "Installers:"
+            "  - InstallerType: msix"
+            "    Architecture: x64"
+            "  - Architecture: arm64"
+            "    MinimumOSVersion: '10.0.19041.0'"
+            "ManifestVersion: 1.10.0"
+        )
+        $Requirement.MinimumBuild | Should -Be 19041
+        $Requirement.Architectures | Should -Be "x64", "arm64"
+    }
+
+    It "has no minimum if an installer has none, or for Windows 7" {
+        (Get-ManifestRequirement "Installers:", "- Architecture: x64", "  MinimumOSVersion: 10.0.19041.0", "- Architecture: x86").MinimumBuild | Should -Be 0
+        (Get-ManifestRequirement "MinimumOSVersion: 6.1.7601.0", "Installers:", "- Architecture: x64").MinimumBuild | Should -Be 0
+    }
+
+    It "leaves out unsupported devices" {
+        (Get-ManifestRequirement "Installers:", "- Architecture: x86", "  UnsupportedOSArchitectures:", "  - arm64", "  InstallerSha256: A").Architectures | Should -Be "x86", "x64"
+        (Get-ManifestRequirement "UnsupportedOSArchitectures:", "- arm64", "- x86", "Installers:", "- Architecture: x86", "Commands:", "- x64").Architectures | Should -Be "x64"
+    }
+
+    It "returns nothing without installers" {
+        Get-ManifestRequirement "PackageVersion: 1.0" | Should -BeNullOrEmpty
+    }
+}
+
 Describe "Get-WingetAppInfo" {
     BeforeEach {
         Mock Write-Host {}
@@ -205,6 +248,13 @@ Describe "Get-WingetAppInfo" {
         Mock Invoke-WebRequest { [pscustomobject]@{ Content = "PackageVersion: 24.09`nDefaultLocale: fr-FR" } } -ParameterFilter { $Uri -like "*/7zip.7zip.yaml" }
         Mock Invoke-WebRequest { [pscustomobject]@{ Content = "PackageName: Sept-Zip" } } -ParameterFilter { $Uri -like "*.locale.fr-FR.yaml" }
         (Get-WingetAppInfo "7zip.7zip").PackageName | Should -Be "Sept-Zip"
+    }
+
+    It "reads the requirements of the installers" {
+        Mock Invoke-WebRequest { [pscustomobject]@{ Content = "MinimumOSVersion: 10.0.17763.0`nInstallers:`n- Architecture: x64" } } -ParameterFilter { $Uri -like "*/24.09/7zip.7zip.installer.yaml" }
+        $Requirement = (Get-WingetAppInfo "7zip.7zip").Requirement
+        $Requirement.Architectures | Should -Be "x64"
+        $Requirement.MinimumBuild | Should -Be 17763
     }
 
     It "uses the ID as name if there is no manifest" {

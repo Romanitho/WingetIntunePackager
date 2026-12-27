@@ -16,7 +16,7 @@ This tool auto create Intune app package from Winget app repository using https:
 
 1. **Sign in**: Sign in to Intune. The first time, the tool asks for the connection settings (see below).
 1. **Select app**: Search the winget repository and select an app.
-1. **App details**: The tool loads the details and the icon from winget. Change anything you want to look different in Intune, and select the version and the installation options.
+1. **App details**: The tool loads the details and the icon from winget. Change anything you want to look different in Intune, and select the version and the installation options. The device architectures and the minimum Windows version also come from winget. Without a minimum version, Windows 10 1607 is used. ARM64 devices are included if there is an ARM64 or an x86 installer. x64 apps also run on ARM64 devices with Windows 11, so select **ARM64** yourself if you want that.
 1. **Create in Intune**: Check the summary and click **Create in Intune**.
 
 The app is created without assignments. You assign it to groups in Intune. The owner is the account you are signed in with, unless you change it. The notes of the app say which version of the tool created it.

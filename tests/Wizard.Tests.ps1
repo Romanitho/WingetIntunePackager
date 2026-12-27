@@ -11,6 +11,7 @@ BeforeAll {
             Description = "Archiver $Version"
             PackageUrl  = "https://www.7-zip.org/"
             IconMessage = "No icon found."
+            Requirement = @{ Architectures = @("x64", "arm64"); MinimumBuild = 17763 }
         }
     }
 
@@ -200,6 +201,9 @@ Describe "Wizard" {
                 $NextButton.IsEnabled | Should -BeFalse
                 $DetailsStatus.Text | Should -Be "Enter a name. Intune requires it."
                 $NameBox.Text = "7-Zip"
+                $X64Checkbox.IsChecked = $Arm64Checkbox.IsChecked = $false
+                Test-AppDetail | Should -Be "Select at least one device architecture."
+                $X64Checkbox.IsChecked = $true
                 $PrivacyUrlBox.Text = "www.7-zip.org"
                 Test-AppDetail | Should -Be "Enter a full address as privacy URL, for example https://example.com."
             }
@@ -377,6 +381,72 @@ Describe "Wizard" {
         }
     }
 
+    Describe "Get-SelectedArchitecture" {
+        It "returns the selected devices" {
+            Invoke-WithWizard {
+                Get-SelectedArchitecture | Should -BeNullOrEmpty
+                $X86Checkbox.IsChecked = $X64Checkbox.IsChecked = $Arm64Checkbox.IsChecked = $true
+                Get-SelectedArchitecture | Should -Be "x86", "x64", "arm64"
+            }
+        }
+    }
+
+    Describe "Set-Requirement" {
+        It "selects the Windows release for build <Build>" -ForEach @(
+            @{ Build = 0; Expected = "Windows 10 1607" }
+            @{ Build = 17763; Expected = "Windows 10 1809" }
+            @{ Build = 19100; Expected = "Windows 11 21H2" }
+            @{ Build = 99999; Expected = "Windows 11 24H2" }
+        ) {
+            Invoke-WithWizard {
+                Set-Requirement @{ Architectures = @("x64"); MinimumBuild = $Build }
+                $WindowsBox.SelectedItem.Content | Should -Be $Expected
+                Get-SelectedArchitecture | Should -Be "x64"
+            }
+        }
+
+        It "allows all devices without a manifest" {
+            Invoke-WithWizard {
+                Set-Requirement $null
+                Get-SelectedArchitecture | Should -Be "x86", "x64", "arm64"
+                $WindowsBox.SelectedItem.Content | Should -Be "Windows 10 1607"
+            }
+        }
+
+        It "follows the selected app version, but keeps the changes of the user" {
+            Invoke-WithWizard {
+                Open-TestApp
+                Set-Requirement @{ Architectures = @("x86", "x64"); MinimumBuild = 22000 }
+                Get-SelectedArchitecture | Should -Be "x86", "x64"
+                $WindowsBox.SelectedItem.Content | Should -Be "Windows 11 21H2"
+                Set-Requirement $null
+                Get-SelectedArchitecture | Should -Be "x86", "x64"
+                $X86Checkbox.IsChecked = $false
+                $WindowsBox.SelectedIndex = 3
+                Set-Requirement @{ Architectures = @("arm64"); MinimumBuild = 0 }
+                Get-SelectedArchitecture | Should -Be "x64"
+                $WindowsBox.SelectedIndex | Should -Be 3
+            }
+        }
+    }
+
+    Describe "Get-RequirementRule" {
+        It "returns <Expected> for <Selected>" -ForEach @(
+            @{ Selected = "x86", "x64", "arm64"; Expected = "x64,x86" }
+            @{ Selected = "x64", "arm64"; Expected = "x64" }
+            @{ Selected = "x86"; Expected = "x86" }
+            @{ Selected = "arm64"; Expected = "x64" }
+        ) {
+            Invoke-WithWizard {
+                Set-Requirement @{ Architectures = $Selected; MinimumBuild = 22631 }
+                $Rule = Get-RequirementRule
+                $Rule | Should -BeOfType System.Collections.Specialized.OrderedDictionary
+                $Rule.applicableArchitectures | Should -Be $Expected
+                $Rule.minimumSupportedWindowsRelease | Should -Be "Windows11_23H2"
+            }
+        }
+    }
+
     Describe "Set-VersionList" {
         It "lists every version once and keeps the selection" {
             Invoke-WithWizard {
@@ -474,6 +544,7 @@ Describe "Wizard" {
                 $ReviewDeveloper.Text | Should -Be "Igor"
                 $ReviewOwner.Text | Should -Be "admin@contoso.com"
                 $ReviewOptions.Text | Should -Be "None"
+                $ReviewRequirements.Text | Should -BeExactly "x64, ARM64, at least Windows 10 1809"
                 $OwnerBox.Text = ""
                 $OverrideBox.Text = "/S"
                 $InstallUserContextCheckbox.IsChecked = $AllowUninstallCheckbox.IsChecked = $WhitelistCheckbox.IsChecked = $true
@@ -513,6 +584,7 @@ Describe "Wizard" {
                 $Arguments.Developer | Should -Be "Igor"
                 $Arguments.Owner | Should -Be "admin@contoso.com"
                 $Arguments.AppVersion | Should -BeNullOrEmpty
+                $Arguments.RequirementRule.minimumSupportedWindowsRelease | Should -Be "1809"
                 $Arguments.Notes | Should -BeLike "Created with Winget Intune Packager*"
                 $Arguments.InstallExperience | Should -Be "system"
                 $Arguments.InstallCommandLine | Should -BeExactly '"%systemroot%\sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File winget-install.ps1 -AppIDs "7zip.7zip"'
@@ -644,6 +716,7 @@ public static string[] Split(string commandLine) {
                 Complete-FakeTask "Create" ([pscustomobject]@{ IntuneWinFile = "a.intunewin" })
                 $PrepareStatus.Text | Should -Be "Done"
                 $BackgroundCalls[-1].Parameters.Win32AppArgs.DisplayName | Should -Be "7-Zip"
+                $BackgroundCalls[-1].Parameters.Architectures | Should -Be "x64", "arm64"
                 $BackgroundCalls[-1].Parameters.Token.AccessTokenTenantID | Should -Be "contoso.com"
                 Complete-FakeTask "Create" ([pscustomobject]@{ id = "123" })
                 $Wizard.Page | Should -Be "Done"

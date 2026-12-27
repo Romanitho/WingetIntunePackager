@@ -34,11 +34,30 @@ $Script:SavedConfigFile = Join-Path ([Environment]::GetFolderPath("ApplicationDa
 $Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient"
 #Icon database, shared by all background tasks so that it is downloaded only once
 $Script:IconCache = [hashtable]::Synchronized(@{})
+#Windows releases for the requirements, with the value that Intune uses
+$Script:WindowsReleases = @(
+    [pscustomobject]@{ Build = 14393; Name = "Windows 10 1607"; IntuneValue = "1607" }
+    [pscustomobject]@{ Build = 15063; Name = "Windows 10 1703"; IntuneValue = "1703" }
+    [pscustomobject]@{ Build = 16299; Name = "Windows 10 1709"; IntuneValue = "1709" }
+    [pscustomobject]@{ Build = 17134; Name = "Windows 10 1803"; IntuneValue = "1803" }
+    [pscustomobject]@{ Build = 17763; Name = "Windows 10 1809"; IntuneValue = "1809" }
+    [pscustomobject]@{ Build = 18362; Name = "Windows 10 1903"; IntuneValue = "1903" }
+    [pscustomobject]@{ Build = 18363; Name = "Windows 10 1909"; IntuneValue = "1909" }
+    [pscustomobject]@{ Build = 19041; Name = "Windows 10 2004"; IntuneValue = "2004" }
+    [pscustomobject]@{ Build = 19042; Name = "Windows 10 20H2"; IntuneValue = "2H20" }
+    [pscustomobject]@{ Build = 19043; Name = "Windows 10 21H1"; IntuneValue = "21H1" }
+    [pscustomobject]@{ Build = 19044; Name = "Windows 10 21H2"; IntuneValue = "Windows10_21H2" }
+    [pscustomobject]@{ Build = 19045; Name = "Windows 10 22H2"; IntuneValue = "Windows10_22H2" }
+    [pscustomobject]@{ Build = 22000; Name = "Windows 11 21H2"; IntuneValue = "Windows11_21H2" }
+    [pscustomobject]@{ Build = 22621; Name = "Windows 11 22H2"; IntuneValue = "Windows11_22H2" }
+    [pscustomobject]@{ Build = 22631; Name = "Windows 11 23H2"; IntuneValue = "Windows11_23H2" }
+    [pscustomobject]@{ Build = 26100; Name = "Windows 11 24H2"; IntuneValue = "Windows11_24H2" }
+)
 #Functions that background tasks need
 $Script:BackgroundFunctions = @(
-    "Invoke-Winget", "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
+    "Invoke-Winget", "Get-WingetAppList", "Get-WingetAppInfo", "Get-WingetAppVersion", "Get-ManifestRequirement", "Get-ManifestIcon", "Get-IconDatabaseUrl", "Find-AppIcon"
     "ConvertTo-Image", "Get-ImageFromUrl", "Save-AppIcon"
-    "Get-GithubRepository", "New-IntuneWinFile", "New-WingetInstallPackage", "Set-IntuneToken", "New-IntuneApp"
+    "Get-GithubRepository", "New-IntuneWinFile", "New-WingetInstallPackage", "Set-IntuneToken", "New-IntuneApp", "Set-IntuneAppArchitecture"
 )
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
@@ -267,8 +286,19 @@ function Start-InstallGUI {
                                 <TextBox Name="PublisherBox" AutomationProperties.Name="Publisher" Style="{StaticResource Input}"/>
                             </StackPanel>
                         </Grid>
+                        <Grid Margin="0,9,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="Developer"/>
+                                <TextBox Name="DeveloperBox" AutomationProperties.Name="Developer" Style="{StaticResource Input}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Owner"/>
+                                <TextBox Name="OwnerBox" AutomationProperties.Name="Owner" Style="{StaticResource Input}"/>
+                            </StackPanel>
+                        </Grid>
                         <TextBlock Text="Description" Margin="0,9,0,0"/>
-                        <TextBox Name="DescriptionBox" AutomationProperties.Name="Description" Height="62" Margin="0,4,0,0" Padding="3,2" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+                        <TextBox Name="DescriptionBox" AutomationProperties.Name="Description" Height="46" Margin="0,4,0,0" Padding="3,2" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
                     </StackPanel>
                 </DockPanel>
                 <Grid Margin="0,10,0,0">
@@ -280,17 +310,6 @@ function Start-InstallGUI {
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="Privacy URL"/>
                         <TextBox Name="PrivacyUrlBox" AutomationProperties.Name="Privacy URL" Style="{StaticResource Input}"/>
-                    </StackPanel>
-                </Grid>
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Text="Developer"/>
-                        <TextBox Name="DeveloperBox" AutomationProperties.Name="Developer" Style="{StaticResource Input}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2">
-                        <TextBlock Text="Owner"/>
-                        <TextBox Name="OwnerBox" AutomationProperties.Name="Owner" Style="{StaticResource Input}"/>
                     </StackPanel>
                 </Grid>
                 <Border Height="1" Background="#FFD0D0D0" Margin="0,14,0,10"/>
@@ -306,6 +325,19 @@ function Start-InstallGUI {
                         <TextBox Name="OverrideBox" AutomationProperties.Name="Installer arguments" Style="{StaticResource Input}"/>
                     </StackPanel>
                 </Grid>
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Devices" Margin="0,0,14,0"/>
+                        <CheckBox Name="X86Checkbox" Content="x86" Margin="0,0,14,0"/>
+                        <CheckBox Name="X64Checkbox" Content="x64" Margin="0,0,14,0"/>
+                        <CheckBox Name="Arm64Checkbox" Content="ARM64"/>
+                    </StackPanel>
+                    <DockPanel Grid.Column="2">
+                        <TextBlock Text="At least" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <ComboBox Name="WindowsBox" AutomationProperties.Name="Minimum Windows version" Height="26" VerticalContentAlignment="Center"/>
+                    </DockPanel>
+                </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                     <CheckBox Name="WhitelistCheckbox" Content="Add to WAU allow list"/>
                     <TextBlock Margin="6,0,22,0"><Hyperlink Name="WhitelistHelpLink">Help</Hyperlink></TextBlock>
@@ -318,7 +350,7 @@ function Start-InstallGUI {
             <StackPanel Name="ReviewPage">
                 <TextBlock Text="Create the app in Intune" Style="{StaticResource PageTitle}"/>
                 <Border Name="ReviewMessage" Style="{StaticResource Message}">
-                    <ScrollViewer MaxHeight="86" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
+                    <ScrollViewer MaxHeight="80" VerticalScrollBarVisibility="Auto"><TextBlock TextWrapping="Wrap"/></ScrollViewer>
                 </Border>
                 <Border Style="{StaticResource Card}" Padding="14,14,14,7">
                     <DockPanel>
@@ -334,6 +366,7 @@ function Start-InstallGUI {
                                     <TextBlock Text="Winget ID" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Version" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Arguments" Style="{StaticResource Caption}"/>
+                                    <TextBlock Text="Requirements" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Install as" Style="{StaticResource Caption}"/>
                                     <TextBlock Text="Options" Style="{StaticResource Caption}"/>
                                 </StackPanel>
@@ -344,6 +377,7 @@ function Start-InstallGUI {
                                     <TextBlock Name="ReviewId" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewVersion" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewArguments" Style="{StaticResource Value}"/>
+                                    <TextBlock Name="ReviewRequirements" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewContext" Style="{StaticResource Value}"/>
                                     <TextBlock Name="ReviewOptions" Style="{StaticResource Value}"/>
                                 </StackPanel>
@@ -490,6 +524,17 @@ function Start-InstallGUI {
                 Start-VersionInfo
             }
         })
+    foreach ($Checkbox in $X86Checkbox, $X64Checkbox, $Arm64Checkbox) {
+        $Checkbox.add_Click({
+                Update-WizardButton
+            })
+    }
+    foreach ($Release in $WindowsReleases) {
+        $Item = New-Object System.Windows.Controls.ComboBoxItem
+        $Item.Content = $Release.Name
+        $Item.Tag = $Release
+        $WindowsBox.Items.Add($Item) | Out-Null
+    }
     $WhitelistHelpLink.add_Click({
             Open-Url "https://github.com/Romanitho/Winget-AutoUpdate#configurations"
         })
@@ -658,6 +703,9 @@ function Test-AppDetail {
             return "Enter $($Field[1]). Intune requires it."
         }
     }
+    if (!(Get-SelectedArchitecture)) {
+        return "Select at least one device architecture."
+    }
     foreach ($Field in @($InformationUrlBox, "information URL"), @($PrivacyUrlBox, "privacy URL")) {
         if ($Field[0].Text.Trim() -and $Field[0].Text.Trim() -notmatch '^https?://[^\s/]+\.[^\s]+$') {
             return "Enter a full address as $($Field[1]), for example https://example.com."
@@ -790,11 +838,46 @@ function Set-AppDetail ($NewAppInfo) {
     foreach ($Value in $Values) {
         Set-UnchangedField @Value
     }
+    Set-Requirement $NewAppInfo.Requirement
     $IsFirstLoad = $AppInfo -eq $NewAppInfo
     if ($IsFirstLoad -or ($NewAppInfo.Icon -and $AppInfo.Icon -eq $Wizard.Loaded.Icon)) {
         $AppInfo.Icon = $NewAppInfo.Icon
         $Wizard.Loaded.Icon = $NewAppInfo.Icon
         Show-AppIcon $NewAppInfo.IconMessage
+    }
+}
+
+#Returns the device architectures that the user has selected, for example "x64", "arm64"
+function Get-SelectedArchitecture {
+
+    if ($X86Checkbox.IsChecked) { "x86" }
+    if ($X64Checkbox.IsChecked) { "x64" }
+    if ($Arm64Checkbox.IsChecked) { "arm64" }
+}
+
+#Show the requirements of the manifest. Without a manifest, all devices are allowed. Keep the changes of the user
+function Set-Requirement ($Requirement) {
+
+    if (!$Requirement) {
+        if ($Wizard.Loaded.Architectures) {
+            return
+        }
+        $Requirement = @{ Architectures = "x86", "x64", "arm64"; MinimumBuild = 0 }
+    }
+    if ("$(Get-SelectedArchitecture)" -eq "$($Wizard.Loaded.Architectures)") {
+        $X86Checkbox.IsChecked = $Requirement.Architectures -contains "x86"
+        $X64Checkbox.IsChecked = $Requirement.Architectures -contains "x64"
+        $Arm64Checkbox.IsChecked = $Requirement.Architectures -contains "arm64"
+        $Wizard.Loaded.Architectures = "$(Get-SelectedArchitecture)"
+    }
+    if ($WindowsBox.SelectedIndex -eq -1 -or $WindowsBox.SelectedIndex -eq $Wizard.Loaded.WindowsIndex) {
+        #The oldest release that is new enough, or the newest one that is known
+        $Index = 0
+        while ($Index -lt $WindowsReleases.Count - 1 -and $WindowsReleases[$Index].Build -lt $Requirement.MinimumBuild) {
+            $Index++
+        }
+        $WindowsBox.SelectedIndex = $Index
+        $Wizard.Loaded.WindowsIndex = $Index
     }
 }
 
@@ -861,9 +944,10 @@ function Reset-AppDetail {
     foreach ($Box in $NameBox, $PublisherBox, $DescriptionBox, $InformationUrlBox, $PrivacyUrlBox, $DeveloperBox, $OwnerBox, $OverrideBox) {
         $Box.Text = ""
     }
-    foreach ($Checkbox in $WhitelistCheckbox, $AllowUninstallCheckbox, $InstallUserContextCheckbox) {
+    foreach ($Checkbox in $WhitelistCheckbox, $AllowUninstallCheckbox, $InstallUserContextCheckbox, $X86Checkbox, $X64Checkbox, $Arm64Checkbox) {
         $Checkbox.IsChecked = $false
     }
+    $WindowsBox.SelectedIndex = -1
     $Wizard.FillingVersions = $true
     $VersionBox.Items.Clear()
     $Wizard.FillingVersions = $false
@@ -889,6 +973,7 @@ function Show-Review {
     $ReviewId.Text = $AppInfo.ID
     $ReviewVersion.Text = $VersionBox.SelectedItem.Content
     $ReviewArguments.Text = if ($OverrideBox.Text.Trim()) { $OverrideBox.Text.Trim() } else { "None" }
+    $ReviewRequirements.Text = "$((Get-SelectedArchitecture) -join ', ' -replace 'arm', 'ARM'), at least $($WindowsBox.SelectedItem.Content)"
     $ReviewContext.Text = if ($InstallUserContextCheckbox.IsChecked) { "User" } else { "System" }
     $Options = @(
         if ($AllowUninstallCheckbox.IsChecked) { "Allow uninstall" }
@@ -897,6 +982,20 @@ function Show-Review {
     $ReviewOptions.Text = if ($Options) { $Options -join ", " } else { "None" }
     $ReviewIcon.Source = $AppIcon.Source
     $ReviewIcon.Visibility = if ($AppIcon.Source) { "Visible" } else { "Collapsed" }
+}
+
+#The same table that New-IntuneWin32AppRequirementRule returns, which does not know ARM64 and new Windows releases
+function Get-RequirementRule {
+
+    #Intune does not accept ARM64 here. New-IntuneApp sets the exact architectures once the app is created
+    $Architectures = @("x64", "x86" | Where-Object { (Get-SelectedArchitecture) -contains $_ })
+    if (!$Architectures) {
+        $Architectures = "x64"
+    }
+    [ordered]@{
+        applicableArchitectures        = $Architectures -join ","
+        minimumSupportedWindowsRelease = $WindowsBox.SelectedItem.Tag.IntuneValue
+    }
 }
 
 #Text that shows in Intune how the app was created
@@ -944,6 +1043,7 @@ function Get-Win32AppArgument {
         InstallExperience       = if ($InstallUserContextCheckbox.IsChecked) { "user" } else { "system" }
         AllowAvailableUninstall = $AllowUninstallCheckbox.IsChecked
         RestartBehavior         = "suppress"
+        RequirementRule         = Get-RequirementRule
         Verbose                 = $false
     }
     if ($InformationUrlBox.Text.Trim()) {
@@ -1003,15 +1103,16 @@ function Start-AppCreation {
         Show-CreationStatus $PrepareStatus "Done"
         Show-CreationStatus $UploadStatus "Running"
         $TaskParameters = @{
-            Package      = $Package
-            IconFile     = $AppInfo.Icon
-            Win32AppArgs = Get-Win32AppArgument
-            Token        = Get-IntuneToken
+            Package       = $Package
+            IconFile      = $AppInfo.Icon
+            Win32AppArgs  = Get-Win32AppArgument
+            Architectures = @(Get-SelectedArchitecture)
+            Token         = Get-IntuneToken
         }
         Start-BackgroundTask "Create" {
-            param ($Package, $IconFile, $Win32AppArgs, $Token)
+            param ($Package, $IconFile, $Win32AppArgs, $Architectures, $Token)
             Set-IntuneToken $Token
-            New-IntuneApp $Package $IconFile $Win32AppArgs
+            New-IntuneApp $Package $IconFile $Win32AppArgs $Architectures
         } $TaskParameters {
             param ($Result, $ErrorText)
             $CreatedApp = @($Result | Where-Object { $_.id })[-1]
@@ -1755,9 +1856,86 @@ function Get-WingetAppInfo ($AppID, $AppVersion) {
         $AppInfo.PackageName = $AppInfo.ID
     }
 
+    #Get the requirements
+    try {
+        $Manifest = Invoke-WebRequest -UseBasicParsing -Uri "$url.installer.yaml"
+        $AppInfo.Requirement = Get-ManifestRequirement ($Manifest.Content -split "\r?\n")
+    }
+    catch {
+        Write-Verbose "No installer manifest: $_"
+    }
+
     #Get app icon
     Find-AppIcon @(Get-ManifestIcon $OtherInfo)
     return $AppInfo
+}
+
+#Get the device architectures and the minimum Windows build from a winget installer manifest
+function Get-ManifestRequirement ($ManifestLines) {
+
+    #Values at the root apply to all installers that do not have their own value
+    $Root = @{}
+    $Installers = @()
+    $Current = $Root
+    $InstallerIndent = $null
+    $InUnsupported = $false
+    foreach ($Line in $ManifestLines) {
+        if ($Line -match '^Installers:') {
+            #The first list item shows how far the installers are indented
+            $InstallerIndent = -1
+        }
+        elseif ($Line -match '^[A-Za-z]') {
+            $InstallerIndent = $null
+            $InUnsupported = $false
+            $Current = $Root
+        }
+        elseif ($null -ne $InstallerIndent -and $Line -match '^(\s*)-\s') {
+            if ($InstallerIndent -eq -1) {
+                $InstallerIndent = $Matches[1].Length
+            }
+            if ($Matches[1].Length -eq $InstallerIndent) {
+                $InUnsupported = $false
+                $Current = @{}
+                $Installers += $Current
+            }
+        }
+
+        if ($Line -match '^[\s-]*(Architecture|MinimumOSVersion):\s*(\S+)') {
+            $Current[$Matches[1]] = $Matches[2].Trim("'", '"')
+            $InUnsupported = $false
+        }
+        elseif ($Line -match '^[\s-]*UnsupportedOSArchitectures:') {
+            $Current.Unsupported = @()
+            $InUnsupported = $true
+        }
+        elseif ($InUnsupported -and $Line -match '^\s*-\s+(\w+)\s*$') {
+            $Current.Unsupported += $Matches[1]
+        }
+        elseif ($Line -match ':') {
+            $InUnsupported = $false
+        }
+    }
+    if (!$Installers) {
+        return
+    }
+
+    #x86 apps also run on x64 and ARM64 devices. x64 apps only run on ARM64 devices with Windows 11, so leave that to the user
+    $Devices = @{ x86 = "x86", "x64", "arm64"; neutral = "x86", "x64", "arm64"; x64 = "x64"; arm = "arm64"; arm64 = "arm64" }
+    $Architectures = foreach ($Installer in $Installers) {
+        $Unsupported = if ($Installer.ContainsKey("Unsupported")) { $Installer.Unsupported } else { $Root.Unsupported }
+        $Devices["$($Installer.Architecture)"] | Where-Object { $_ -and $_ -notin $Unsupported }
+    }
+    #winget selects an installer that fits, so the lowest version is enough
+    $Builds = foreach ($Installer in $Installers) {
+        $Version = if ($Installer.MinimumOSVersion) { $Installer.MinimumOSVersion } else { $Root.MinimumOSVersion }
+        if ($Version -match '^10\.0\.(\d+)') { [int]$Matches[1] } else { 0 }
+    }
+    if ($Architectures) {
+        @{
+            Architectures = @("x86", "x64", "arm64" | Where-Object { $_ -in $Architectures })
+            MinimumBuild  = ($Builds | Measure-Object -Minimum).Minimum
+        }
+    }
 }
 
 ### ICON FUNCTIONS ###
@@ -2022,13 +2200,11 @@ function New-WingetInstallPackage ($AppID) {
 }
 
 #Create the app in Intune and return it. The Intune module reports errors as warnings
-function New-IntuneApp ($Package, $IconFile, $Win32AppArgs) {
+function New-IntuneApp ($Package, $IconFile, $Win32AppArgs, $Architectures) {
 
     Import-Module -Name IntuneWin32App -RequiredVersion $IntuneWin32AppVers
 
     $Win32AppArgs.FilePath = $Package.IntuneWinFile
-    # Create requirement rule for all platforms and Windows 10 2004
-    $Win32AppArgs.RequirementRule = New-IntuneWin32AppRequirementRule -Architecture "All" -MinimumSupportedWindowsRelease "W10_1607"
     # Create MSI detection rule
     $Win32AppArgs.DetectionRule = New-IntuneWin32AppDetectionRuleScript -ScriptFile $Package.DetectionScript
     # Convert image file to icon
@@ -2040,7 +2216,35 @@ function New-IntuneApp ($Package, $IconFile, $Win32AppArgs) {
     #non-ASCII characters, which makes every request fail
     [cultureinfo]::CurrentCulture = [cultureinfo]::InvariantCulture
     #The output can also contain a renewed token, so only return the app
-    Add-IntuneWin32App @Win32AppArgs | Where-Object { $_.id }
+    $App = Add-IntuneWin32App @Win32AppArgs | Where-Object { $_.id } | Select-Object -Last 1
+    if ($App) {
+        Set-IntuneAppArchitecture $App.id $Architectures
+        $App
+    }
+}
+
+#Set the device architectures of an app in Intune. The Intune module only knows x86 and x64
+function Set-IntuneAppArchitecture ($AppID, $Architectures) {
+
+    $Request = @{
+        Method      = "Patch"
+        Uri         = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$AppID"
+        Headers     = @{ Authorization = $Global:AuthenticationHeader.Authorization }
+        ContentType = "application/json"
+        Body        = @{ "@odata.type" = "#microsoft.graph.win32LobApp"; allowedArchitectures = $Architectures -join "," } | ConvertTo-Json
+    }
+    foreach ($Try in 1..3) {
+        try {
+            Invoke-RestMethod @Request | Out-Null
+            return
+        }
+        catch {
+            $ErrorText = $_.Exception.Message
+        }
+        #Intune may still be processing the upload
+        Start-Sleep -Seconds 3
+    }
+    Write-Warning "The app was created, but the device architectures ($($Architectures -join ', ')) could not be set. Set them in Intune in the requirements of the app. $ErrorText"
 }
 
 function Get-WIPLatestVersion {

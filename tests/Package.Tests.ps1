@@ -78,7 +78,6 @@ Describe "New-WingetInstallPackage" {
 
 Describe "New-IntuneApp" {
     BeforeAll {
-        function New-IntuneWin32AppRequirementRule { param ($Architecture, $MinimumSupportedWindowsRelease) }
         function New-IntuneWin32AppDetectionRuleScript { param ($ScriptFile) }
         function New-IntuneWin32AppIcon { param ($FilePath) }
         function Add-IntuneWin32App { param ($DisplayName, $FilePath, $RequirementRule, $DetectionRule, $Icon) }
@@ -88,7 +87,7 @@ Describe "New-IntuneApp" {
         $Culture = [cultureinfo]::CurrentCulture
         $Package = [pscustomobject]@{ IntuneWinFile = "C:\app.intunewin"; DetectionScript = "C:\detect.ps1" }
         Mock Import-Module {}
-        Mock New-IntuneWin32AppRequirementRule { "requirement" }
+        Mock Set-IntuneAppArchitecture {}
         Mock New-IntuneWin32AppDetectionRuleScript { "detect $ScriptFile" }
         Mock New-IntuneWin32AppIcon { "icon $FilePath" }
         #The module also returns the header of a renewed token
@@ -99,9 +98,10 @@ Describe "New-IntuneApp" {
     }
 
     It "creates the app and only returns the app" {
-        $App = @(New-IntuneApp $Package "C:\icon.png" @{ DisplayName = "7-Zip" })
+        $App = @(New-IntuneApp $Package "C:\icon.png" @{ DisplayName = "7-Zip"; RequirementRule = "requirement" } @("x64", "arm64"))
         $App.Count | Should -Be 1
         $App[0].id | Should -Be "123"
+        Should -Invoke Set-IntuneAppArchitecture -Times 1 -Exactly -ParameterFilter { $AppID -eq "123" -and "$Architectures" -eq "x64 arm64" }
         Should -Invoke Add-IntuneWin32App -Times 1 -Exactly -ParameterFilter {
             $DisplayName -eq "7-Zip" -and $FilePath -eq "C:\app.intunewin" -and $RequirementRule -eq "requirement" -and
             $DetectionRule -eq "detect C:\detect.ps1" -and $Icon -eq "icon C:\icon.png"
@@ -112,5 +112,31 @@ Describe "New-IntuneApp" {
         New-IntuneApp $Package $null @{ DisplayName = "7-Zip" } | Out-Null
         Should -Invoke New-IntuneWin32AppIcon -Times 0
         Should -Invoke Add-IntuneWin32App -Times 1 -Exactly -ParameterFilter { !$Icon }
+    }
+}
+
+Describe "Set-IntuneAppArchitecture" {
+    BeforeEach {
+        $Global:AuthenticationHeader = @{ Authorization = "Bearer test"; ExpiresOn = [datetime]::UtcNow }
+        Mock Start-Sleep {}
+        Mock Invoke-RestMethod {}
+    }
+    AfterEach {
+        $Global:AuthenticationHeader = $null
+    }
+
+    It "updates the app" {
+        Set-IntuneAppArchitecture "123" "x64", "arm64"
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq "Patch" -and $Uri -like "https://graph.microsoft.com/*/mobileApps/123" -and $Headers.Authorization -eq "Bearer test" -and
+            ($Body | ConvertFrom-Json).allowedArchitectures -eq "x64,arm64" -and ($Body | ConvertFrom-Json)."@odata.type" -eq "#microsoft.graph.win32LobApp"
+        }
+    }
+
+    It "tries again and then warns, because the app already exists" {
+        Mock Invoke-RestMethod { throw "Conflict" }
+        Set-IntuneAppArchitecture "123" @("arm64") 3> $null
+        Should -Invoke Invoke-RestMethod -Times 3 -Exactly
+        (Set-IntuneAppArchitecture "123" @("arm64") 3>&1) | Should -BeLike "*(arm64) could not be set*Conflict"
     }
 }
