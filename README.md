@@ -57,3 +57,14 @@ When you select an app, the tool looks for an icon by package ID: first in the w
 - click **Change icon...** to load an icon from a file, a URL or the clipboard, or to search for one in the browser
 
 PNG, JPG and ICO images are supported. Every icon is converted to a square PNG with up to 256x256 pixels before it is uploaded to Intune.
+
+## Tests
+The unit tests are in the folder `tests`. They run on Windows only and need [Pester](https://pester.dev) 5:
+```powershell
+Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+.\tests\Invoke-Tests.ps1
+```
+
+The tests do not sign in, do not upload anything and do not change your settings. GitHub runs them for every pull request, in Windows PowerShell 5.1 and in PowerShell 7.
+
+Every change needs tests: the run fails if the tests cover less than 75 % of a function. To add tests, use the `Describe` block with the name of the function, or create a new file `tests\<Topic>.Tests.ps1` that loads `TestHelpers.ps1` in `BeforeAll`.
