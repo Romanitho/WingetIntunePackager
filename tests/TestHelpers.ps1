@@ -54,7 +54,11 @@ function Invoke-WithDialog ([scriptblock]$Open, [scriptblock]$Act) {
 
 function Invoke-Click ($Element) {
 
-    $Event = if ($Element -is [System.Windows.Documents.Hyperlink]) { [System.Windows.Documents.Hyperlink]::ClickEvent } else { [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent }
+    $Event = switch ($Element) {
+        { $_ -is [System.Windows.Documents.Hyperlink] } { [System.Windows.Documents.Hyperlink]::ClickEvent }
+        { $_ -is [System.Windows.Controls.MenuItem] } { [System.Windows.Controls.MenuItem]::ClickEvent }
+        default { [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent }
+    }
     $Element.RaiseEvent((New-Object System.Windows.RoutedEventArgs $Event))
 }
 

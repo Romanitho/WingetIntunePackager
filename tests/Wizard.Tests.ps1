@@ -14,13 +14,13 @@ BeforeAll {
         }
     }
 
-    #Search and open an app like the user does
-    function Open-TestApp ($AppInfo = (New-TestAppInfo)) {
+    #Search and open an app like the user does. The parameter must not hide the variable $AppInfo of the app
+    function Open-TestApp ($TestApp = (New-TestAppInfo)) {
         $SearchBox.Text = "test"
         Invoke-Click $SearchButton
-        Complete-FakeTask "Search" ([pscustomobject]@{ Name = "Found name"; Id = $AppInfo.ID; Version = $AppInfo.Version })
+        Complete-FakeTask "Search" ([pscustomobject]@{ Name = "Found name"; Id = $TestApp.ID; Version = $TestApp.Version })
         Invoke-Click $NextButton
-        Complete-FakeTask "AppInfo" $AppInfo
+        Complete-FakeTask "AppInfo" $TestApp
     }
 
     function Open-TestReview {
@@ -88,6 +88,49 @@ Describe "Wizard" {
                 $Wizard.Page | Should -Be "Review"
             }
             $FakeSignIn.Calls.Count | Should -Be 0
+        }
+
+        It "searches when the user presses Enter" {
+            Invoke-WithWizard {
+                $SearchBox.Text = "app"
+                $Source = [System.Windows.PresentationSource]::FromVisual($SearchBox)
+                $KeyDown = New-Object System.Windows.Input.KeyEventArgs ([System.Windows.Input.Keyboard]::PrimaryDevice), $Source, 0, ([System.Windows.Input.Key]::Enter)
+                $KeyDown.RoutedEvent = [System.Windows.Input.Keyboard]::KeyDownEvent
+                $SearchBox.RaiseEvent($KeyDown)
+                $KeyDown.Handled | Should -BeTrue
+                $BackgroundCalls[0].Name | Should -Be "Search"
+            }
+        }
+
+        It "goes back while the details are loading" {
+            Invoke-WithWizard {
+                $SearchBox.Text = "app"
+                Start-AppSearch
+                Complete-FakeTask "Search" ([pscustomobject]@{ Name = "One"; Id = "C.One"; Version = "1" })
+                Invoke-Click $NextButton
+                Invoke-Click $BackButton
+                $Wizard.Page | Should -Be "Select"
+                Should -Invoke Stop-BackgroundTask -Times 1 -Exactly -ParameterFilter { $Name -eq "AppInfo" }
+            }
+        }
+
+        It "signs in and out with the account menu" {
+            Mock Show-ConnectionSettings {}
+            Invoke-WithWizard {
+                Invoke-Click $AccountButton
+                $AccountButton.ContextMenu.IsOpen | Should -BeTrue
+                $AccountButton.ContextMenu.IsOpen = $false
+                Invoke-Click $SettingsMenuItem
+                Invoke-Click $SignInMenuItem
+                Test-IntuneConnection | Should -BeTrue
+                Invoke-Click $SettingsMenuItem
+                Invoke-Click $SwitchAccountMenuItem
+                $FakeSignIn.Calls[-1].Interactive | Should -BeTrue
+                Invoke-Click $SignOutMenuItem
+                Test-IntuneConnection | Should -BeFalse
+            }
+            Should -Invoke Show-ConnectionSettings -Times 1 -Exactly -ParameterFilter { $MessageType -eq "Warning" }
+            Should -Invoke Show-ConnectionSettings -Times 1 -Exactly -ParameterFilter { !$MessageType }
         }
 
         It "changes and removes the icon" {

@@ -1109,7 +1109,8 @@ function Set-IntuneToken ($Token) {
 #output and the errors and warnings as text. A new task replaces a running task with the same name
 function Start-BackgroundTask ($Name, [scriptblock]$ScriptBlock, [hashtable]$Parameters, [scriptblock]$OnCompleted) {
 
-    if (!$Script:BackgroundTasks) {
+    #An empty list is also $false
+    if ($null -eq $Script:BackgroundTasks) {
         $Script:BackgroundTasks = New-Object System.Collections.ArrayList
         $Script:BackgroundTimer = New-Object System.Windows.Threading.DispatcherTimer
         $BackgroundTimer.Interval = [timespan]::FromMilliseconds(100)

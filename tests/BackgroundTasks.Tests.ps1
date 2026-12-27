@@ -64,6 +64,15 @@ Describe "Complete-BackgroundTask" {
         $Seen.Error | Should -BeExactly "broken`ncareful"
     }
 
+    It "uses the same timer for all tasks" {
+        Start-BackgroundTask "Test" { 1 } @{} {}
+        Wait-BackgroundTask
+        $Timer = $BackgroundTimer
+        Start-BackgroundTask "Test" { 1 } @{} {}
+        Wait-BackgroundTask
+        [object]::ReferenceEquals($Timer, $BackgroundTimer) | Should -BeTrue
+    }
+
     It "allows a callback to start the next task" {
         $Seen = @{}
         Start-BackgroundTask "Test" { 1 } @{} {
@@ -71,5 +80,6 @@ Describe "Complete-BackgroundTask" {
         }
         Wait-BackgroundTask
         $Seen.Result | Should -Be 2
+        $BackgroundTimer.IsEnabled | Should -BeFalse
     }
 }
