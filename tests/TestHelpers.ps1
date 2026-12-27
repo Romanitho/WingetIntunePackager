@@ -54,7 +54,11 @@ function Invoke-WithDialog ([scriptblock]$Open, [scriptblock]$Act) {
 
 function Invoke-Click ($Element) {
 
-    $Event = if ($Element -is [System.Windows.Documents.Hyperlink]) { [System.Windows.Documents.Hyperlink]::ClickEvent } else { [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent }
+    $Event = switch ($Element) {
+        { $_ -is [System.Windows.Documents.Hyperlink] } { [System.Windows.Documents.Hyperlink]::ClickEvent }
+        { $_ -is [System.Windows.Controls.MenuItem] } { [System.Windows.Controls.MenuItem]::ClickEvent }
+        default { [System.Windows.Controls.Primitives.ButtonBase]::ClickEvent }
+    }
     $Element.RaiseEvent((New-Object System.Windows.RoutedEventArgs $Event))
 }
 
@@ -99,4 +103,51 @@ function New-TestIco ([int[]]$Sizes) {
         $Writer.Write([byte[]]$Frame)
     }
     , $Stream.ToArray()
+}
+
+#The functions of the Intune modules that the app calls in the window. $FakeSignIn controls the result of the sign-in
+$Script:FakeSignIn = @{ Account = "admin@contoso.com"; Minutes = 60; Warning = ""; Calls = @() }
+function Connect-MSIntuneGraph {
+    [CmdletBinding()]
+    param ($TenantID, $ClientID, $RedirectUri, [switch]$Refresh, [switch]$Interactive)
+
+    $FakeSignIn.Calls += @{ TenantID = $TenantID; Refresh = [bool]$Refresh; Interactive = [bool]$Interactive }
+    if ($FakeSignIn.Warning) {
+        Write-Warning $FakeSignIn.Warning
+        return
+    }
+    $Global:AccessToken = [pscustomobject]@{ Account = [pscustomobject]@{ Username = $FakeSignIn.Account } }
+    $Global:AccessTokenTenantID = $TenantID
+    $Global:AuthenticationHeader = @{ ExpiresOn = [datetime]::UtcNow.AddMinutes($FakeSignIn.Minutes) }
+    $Global:AuthenticationHeader
+}
+function Clear-MsalTokenCache {}
+
+#Open the wizard and run $WizardAct while it is visible. The user is signed in, unless -SignedOut is used. Background tasks do not run: $BackgroundCalls has their arguments,
+#and Complete-FakeTask calls OnCompleted of the last task with this name
+function Invoke-WithWizard ([scriptblock]$WizardAct, [switch]$SignedOut) {
+
+    $Script:BackgroundCalls = New-Object System.Collections.ArrayList
+    Invoke-WithDialog { Start-InstallGUI } {
+        try {
+            if (!$SignedOut) {
+                $Script:Connection = @{ Account = "admin@contoso.com"; ExpiresOn = [datetime]::UtcNow.AddHours(1) }
+                Show-WizardPage "Select"
+            }
+            & $WizardAct
+        }
+        finally {
+            #The window cannot be closed while an app is created
+            $Wizard.Page = ""
+        }
+    }
+}
+
+function Complete-FakeTask ($Name, $Result, $ErrorText) {
+
+    $Task = $BackgroundCalls | Where-Object { $_.Name -eq $Name } | Select-Object -Last 1
+    if (!$Task) {
+        throw "The task $Name was not started."
+    }
+    & $Task.OnCompleted $Result $ErrorText
 }

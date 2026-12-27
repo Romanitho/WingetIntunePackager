@@ -8,9 +8,20 @@
 
 Winget Intune app packager
 
-![image](https://user-images.githubusercontent.com/96626929/229953293-937dc902-d1d7-4fdb-8146-03d3052a584a.png)
+![The step App details with 7-Zip](images/wizard.png)
 
 This tool auto create Intune app package from Winget app repository using https://github.com/Romanitho/Winget-Install
+
+## How it works
+
+1. **Sign in**: Sign in to Intune. The first time, the tool asks for the connection settings (see below).
+1. **Select app**: Search the winget repository and select an app.
+1. **App details**: The tool loads the details and the icon from winget. Change anything you want to look different in Intune, and select the version and the installation options. The device architectures and the minimum Windows version also come from winget. Without a minimum version, Windows 10 1607 is used. ARM64 devices are included if there is an ARM64 or an x86 installer. x64 apps also run on ARM64 devices with Windows 11, so select **ARM64** yourself if you want that.
+1. **Create in Intune**: Check the summary and click **Create in Intune**.
+
+The app is created without assignments. You assign it to groups in Intune. The owner is the account you are signed in with, unless you change it. The notes of the app say which version of the tool created it.
+
+The button at the top right shows the account you are signed in with. Use it at any time to sign in with a different account, to sign out or to open the connection settings.
 
 ## Prerequisites
 
@@ -28,7 +39,7 @@ Before using the tool, you must create an app registration in Entra:
 On the **Overview** page, you will find the tenant ID and the client ID for the connection settings (see below).
 
 ## Connection settings
-Click **Settings...** and enter the tenant ID, the client ID and the redirect URI. The tool saves them for your user account in `%APPDATA%\WingetIntunePackager\config.env` and loads them automatically the next time. If you save different values while you are connected, you have to connect again.
+Click the account button at the top right, then **Connection settings...**, and enter the tenant ID, the client ID and the redirect URI. The tool saves them for your user account in `%APPDATA%\WingetIntunePackager\config.env` and loads them automatically the next time. If you save different values while you are signed in, you have to sign in again.
 
 You can also provide a file with the name config.env, for example to hand out the settings together with the tool. Place it in the same folder as the executable. It should be in the following format:
 ```
@@ -41,10 +52,10 @@ This file is used until you save the settings in the tool. If you change the fil
 
 
 ## App icons
-When you click **Check**, the tool looks for an icon by package ID: first in the winget manifest, then in the [UniGetUI](https://github.com/Devolutions/UniGetUI) icon database. If there is no icon or it does not fit, you can:
+When you select an app, the tool looks for an icon by package ID: first in the winget manifest, then in the [UniGetUI](https://github.com/Devolutions/UniGetUI) icon database. If there is no icon or it does not fit, you can:
 
 - drop an image file, an image or an image URL on the preview
-- click **Select Icon...** to load an icon from a file, a URL or the clipboard, or to search for one in the browser
+- click **Change icon...** to load an icon from a file, a URL or the clipboard, or to search for one in the browser
 
 PNG, JPG and ICO images are supported. Every icon is converted to a square PNG with up to 256x256 pixels before it is uploaded to Intune.
 
