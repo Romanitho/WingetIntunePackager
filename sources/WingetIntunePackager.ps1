@@ -29,6 +29,9 @@ $Script:WIGithubLink = "https://github.com/Romanitho/Winget-Install/archive/refs
 $Script:IconBase64 = [Convert]::FromBase64String("AAABAAEAEBAAAAAAAABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAQAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAUKEUwPHjCLECAzkRAgM5EQIDORECAzkRAgM5EQIDORECAzkRAgM5EPHjCOBQoRXwAAABQAAAAAAAAAABUoPpAyYZv9NWaj/zVmpP81ZqT/NWak/zVmpP81ZqT/NWak/zVmpP81ZqT/NWaj/zJgmv0TJDmtAAAAFAkQGC01ZZ/9MGWh/yFfl/8oY5z/IV+X/y5loP81aKT/W4S1/8XKz/+5vcL/ub3C/7m9wv99lLH/KU56/QYKD1wgOVZcOGyn/zFpov8eX5X/Lmeg/x5flf8vaKH/OGyn/2GKuf+2trb/n5+f/5+fn/+Tk5P/Z3uS/ypTf/8QHi2LJURjXzpxqv85cKn/Kmie/zlxqv8raJ//OHCo/zpxqv9Tg7X/obbM/5uxxv+QobP/d4eX/1Z0kv8sVoL/EiEwjCdHZl88daz/PHWs/zx1rP88daz/PHWs/zx1rP88daz/PHWs/zx1rP82apv/LlqE/y5ZhP8uWYT/LlmE/xMjMosrTGpfPnqv/z56r/8+eq//Pnqv/z56r/8+eq//Pnqv/z56r/84bp7/L12G/y9dhv8vXYb/L12G/y9dhv8VJTSKL1FtX0B/sv9Af7L/QH+y/0B/sv9Af7L/QH+y/0B/sv86cqD/MWGI/zFhiP8xYYj/MWGI/zFhiP8xYYj/Fyc1iTNWcF9DhLX/Q4S1/0OEtf9DhLX/Q4S1/0OEtf88dqL/M2SK/zNkiv8zZIr/M2SK/zNkiv8zZIr/M2SK/xkqN4g4WnJfRYi3/0WIt/9FiLf/RYi3/0WIt/9Girj/U5i3/1edu/83a4//NWiM/zVojP81aIz/NWiM/zdulP8fNUSHPF91X0eNuv9Hjbr/R426/0eNuv9Hjbr/SI67/1igvv9cpsP/OW+R/zZsjv82bI7/NmyO/zlylv9Girb/IzpIhUBjd19Jkb3/SZG9/0mRvf9Jkb3/SZG9/0uTvf9Yob7/XafD/zpyk/84b5D/OG+Q/zt1mP9Ij7n/SZG9/yU8SoRHaHpbS5a//0uWv/9Llr//S5a//0uWv/9Nl8D/WaO//12oxP88dpX/OXOS/z15mv9Kk7v/S5a//0uWv/8oPUl9QFRfIVuixvtOm8L/TpvC/06bwv9Om8L/T5zC/1mkwP9eqcX/PXmX/z58nP9Ml77/TpvC/06bwv9ZoMT8ExkdPwAAAAB4obZsY6jK+0+dw/9OnMP/TpzD/1Cdw/9apMD/XqnF/0GBn/9Nmb//TpzD/0+dw/9hpcf8OlFchQAAAAIAAAAAAAAAAEpdZyFhfIlbYXyKX2F8il9ifYpfZX+JX2eBil9he4hfYnyKX2J8il9bc39cHiYqKQAAAAAAAAAAgAEAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAwAMAAA==")
 #UniGetUI icon database (maps package IDs to icon URLs)
 $Script:IconDatabaseUrl = "https://raw.githubusercontent.com/Devolutions/UniGetUI/main/WebBasedData/screenshot-database-v2.json"
+#Connection settings saved by the tool
+$Script:SavedConfigFile = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "WingetIntunePackager\config.env"
+$Script:DefaultRedirectUri = "https://login.microsoftonline.com/common/oauth2/nativeclient"
 #Temp folder
 $Script:Location = "$Env:ProgramData\WingetIntunePackagerTemp"
 #Load assemblies
@@ -56,7 +59,7 @@ function Start-InstallGUI {
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:Winget_Intune_Packager"
         mc:Ignorable="d"
-        Title="Winget Intune Packager {0}" Height="490" Width="710" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen">
+        Title="Winget Intune Packager {0}" Height="437" Width="710" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen">
     <Grid>
         <Grid.Background>
             <SolidColorBrush Color="#FFF0F0F0"/>
@@ -91,11 +94,6 @@ function Start-InstallGUI {
         <TextBox x:Name="OverrideTextBox" VerticalAlignment="Top" Margin="10,156,0,0" Height="24" VerticalContentAlignment="Center" Width="570" HorizontalAlignment="Left"/>
         <Label x:Name="IntuneDescriptionLabel" Content="[Optional] Intune package description:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,190,0,0"/>
         <TextBox x:Name="IntuneDescriptionTextBox" HorizontalAlignment="Left" Margin="10,216,0,0" Width="570" Height="48" VerticalScrollBarVisibility="Auto" TextWrapping="WrapWithOverflow" VerticalAlignment="Top"/>
-        <Label x:Name="IntuneTenantIDLabel" Content="Intune Tenant ID:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,304,0,0"/>
-        <TextBox x:Name="IntuneTenantIDTextbox" VerticalAlignment="Top" Margin="10,330,10,0" Height="24" VerticalContentAlignment="Center" Width="570" HorizontalAlignment="Left"/>
-        <Label x:Name="HelpTenantIDLabel" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="110,304,0,0">
-            <Hyperlink NavigateUri="https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/active-directory-how-to-find-tenant">Help?</Hyperlink>
-        </Label>
         <CheckBox x:Name="WhitelistCheckbox" Content="Add to WAU WhiteList ?" HorizontalAlignment="Left" Margin="10,280,0,0" VerticalAlignment="Top"/>
         <Label x:Name="HelpWhitelistLabel" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="162,274,0,0">
             <Hyperlink NavigateUri="https://github.com/Romanitho/Winget-AutoUpdate#configurations">
@@ -106,13 +104,12 @@ function Start-InstallGUI {
             <TextBlock x:Name="IconHintTextBlock" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" FontSize="10" Foreground="Gray" Margin="4"/>
             <Image x:Name="AppIcon" Height="90" Width="90" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Grid>
-        <Button x:Name="LoadConfigButton" Content="Reload config" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,308,10,0"/>
-        <Button x:Name="ConnectButton" Content="Connect" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,337,10,0"/>
-        <TextBlock x:Name="ConnectionStatusTextBlock" HorizontalAlignment="Left" Margin="614,362,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Text="Not connected." Foreground="Red"/>
-        <Label x:Name="IntuneClientID" Content="Intune Client ID:" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10,354,0,0"/>
-        <TextBox x:Name="IntuneClientIDTextbox" VerticalAlignment="Top" Margin="10,380,0,0" Height="24" VerticalContentAlignment="Center" Width="280" HorizontalAlignment="Left"/>
-        <TextBox x:Name="IntuneRedirectUriTextbox" VerticalAlignment="Top" Margin="300,380,0,0" Height="24" VerticalContentAlignment="Center" Width="280" HorizontalAlignment="Left"/>
-        <Label x:Name="IntuneRedirectUri" Content="Intune Redirect Uri:" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="5,357,0,0"/>
+        <Border VerticalAlignment="Top" Margin="10,314,10,0" Height="1" Background="#FFD0D0D0"/>
+        <TextBlock x:Name="ConnectionStatusTextBlock" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,320,0,0" Text="Not connected" FontWeight="SemiBold" Foreground="#FFA4262C"/>
+        <TextBlock x:Name="ConnectionDetailsTextBlock" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14,336,0,0" MaxWidth="470" TextTrimming="CharacterEllipsis"/>
+        <Button x:Name="SettingsButton" Content="Settings..." HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,324,105,0"/>
+        <Button x:Name="ConnectButton" Content="Connect" HorizontalAlignment="Right" VerticalAlignment="Top" Width="90" Height="24" Margin="0,324,10,0"/>
+        <Border VerticalAlignment="Top" Margin="10,356,10,0" Height="1" Background="#FFD0D0D0"/>
         <CheckBox x:Name="AllowUninstallCheckbox" Content="Allow Uninstall ?" HorizontalAlignment="Left" Margin="208,280,0,0" VerticalAlignment="Top"/>
         <CheckBox x:Name="InstallUserContextCheckbox" Content="Install User Context ?" HorizontalAlignment="Left" Margin="323,280,0,0" VerticalAlignment="Top"/>
 
@@ -263,75 +260,54 @@ function Start-InstallGUI {
             Show-AppIcon
         })
 
-    #Fill in the connection settings from config.env. Returns an error message, or nothing on success
-    $LoadConfigAction = {
-        $ConfigFile = Join-Path (Get-Location).ProviderPath "config.env"
-        if (!(Test-Path -LiteralPath $ConfigFile)) {
-            return "The configuration file was not found:`n$ConfigFile"
+    #Open the settings dialog and use the saved values. Changed values require a new sign-in
+    $SettingsAction = {
+        param ($Message, $MessageType)
+        $NewSettings = Show-ConnectionSettings $WingetIntunePackagerForm $Script:ConnectionSettings $Message $MessageType
+        if ($NewSettings) {
+            $Changed = @("TenantId", "ClientId", "RedirectUri" | Where-Object { $NewSettings.$_ -cne $Script:ConnectionSettings.$_ })
+            $Script:ConnectionSettings = $NewSettings
+            $Script:ConnectionSettingsError = $null
+            if ($ConnectionStatusTextBlock.Tag -ne "Ok") {
+                Show-ConnectionStatus
+            }
+            elseif ($Changed) {
+                Show-ConnectionStatus -Message "Not connected. The settings have changed."
+            }
         }
-        try {
-            $config = Get-Content -LiteralPath $ConfigFile -Raw -ErrorAction Stop | ConvertFrom-StringData -ErrorAction Stop
-        }
-        catch {
-            return "The configuration file could not be read:`n$ConfigFile`n`n$($_.Exception.Message)"
-        }
-        $IntuneTenantIDTextbox.Text = $config.tenant_id
-        $IntuneClientIDTextbox.Text = $config.client_id
-        $IntuneRedirectUriTextbox.Text = $config.redirect_uri
     }
-    $LoadConfigButton.add_click({
-            $ConfigError = & $LoadConfigAction
-            if ($ConfigError) {
-                [System.Windows.MessageBox]::Show($WingetIntunePackagerForm, $ConfigError, "Winget Intune Packager", "OK", "Warning") | Out-Null
+    $SettingsButton.add_click({
+            if ($Script:ConnectionSettingsError) {
+                & $SettingsAction $Script:ConnectionSettingsError "Error"
+            }
+            elseif ($ConnectionStatusTextBlock.Tag -eq "Ok") {
+                & $SettingsAction "You are connected. If you save different values, you have to connect again." "Warning"
+            }
+            else {
+                & $SettingsAction
             }
         })
 
     $ConnectButtonAction = {
-        Start-PopUp "Connecting..."
-        if (
-            [string]::IsNullOrWhiteSpace($IntuneTenantIDTextbox.Text) `
-            -or [string]::IsNullOrWhiteSpace($IntuneClientIDTextbox.Text) `
-            -or [string]::IsNullOrWhiteSpace($IntuneRedirectUriTextbox.Text)
-        ) {
-            $ConnectionStatusTextBlock.Foreground = "Red"
-            $ConnectionStatusTextBlock.Text = "Please fill in all fields."
-            $ConnectionStatusTextBlock.Tag = $null
-            $CreateButton.IsEnabled = $false
-            Close-PopUp
+        if ($Script:ConnectionSettingsError) {
+            & $SettingsAction $Script:ConnectionSettingsError "Error"
             return
         }
-        $ConnectionStatus = Connect-MSIntuneGraph -TenantID $IntuneTenantIDTextbox.Text -ClientID $IntuneClientIDTextbox.Text -RedirectUri $IntuneRedirectUriTextbox.Text
-        if ($ConnectionStatus.ExpiresOn) {
-            $ConnectionStatusTextBlock.Foreground = "Green"
-            $ConnectionStatusTextBlock.Text = "Connection expires on: $($ConnectionStatus.ExpiresOn.ToLocalTime())"
-            $ConnectionStatusTextBlock.Tag = "Ok"
-            if ($IDComboBox.Tag -eq "Ok") {
-                $CreateButton.IsEnabled = $true
-            }
+        if ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
+            & $SettingsAction "Enter the connection settings first. You can connect once they are saved." "Warning"
+            return
         }
-        else {
-            $ConnectionStatusTextBlock.Foreground = "Red"
-            $ConnectionStatusTextBlock.Text = "Not connected."
-            $ConnectionStatusTextBlock.Tag = $null
-            $CreateButton.IsEnabled = $false
-        }
+        Start-PopUp "Connecting..."
+        $ConnectionStatus = Connect-MSIntuneGraph -TenantID $Script:ConnectionSettings.TenantId -ClientID $Script:ConnectionSettings.ClientId -RedirectUri $Script:ConnectionSettings.RedirectUri
+        Show-ConnectionStatus -ExpiresOn $ConnectionStatus.ExpiresOn
         Close-PopUp
     }
     $ConnectButton.add_click({
             & $ConnectButtonAction
         })
-    $IntuneTenantIDTextbox.add_keydown({
-            if ($_.Key -eq "Enter") {
-                & $ConnectButtonAction
-            }
-        })
 
     $HelpWhitelistLabel.Add_PreviewMouseDown({
             Open-Url "https://github.com/Romanitho/Winget-AutoUpdate#configurations"
-        })
-
-    $HelpTenantIDLabel.Add_PreviewMouseDown({
-            Open-Url "https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/active-directory-how-to-find-tenant"
         })
 
     $CreateButton.add_click({
@@ -393,12 +369,261 @@ function Start-InstallGUI {
             $WingetIntunePackagerForm.Close()
         })
 
-    # Load the configuration file at startup. It is optional, so do not show a message if this fails
-    $null = & $LoadConfigAction
+    # Load the connection settings at startup. If this fails, the settings dialog shows the reason
+    $Script:ConnectionSettingsError = $null
+    try {
+        $Script:ConnectionSettings = Read-ConnectionSettings
+    }
+    catch {
+        $Script:ConnectionSettings = New-ConnectionSettings
+        $Script:ConnectionSettingsError = $_.Exception.Message
+    }
+    Show-ConnectionStatus
 
     # Shows the form
     $WingetIntunePackagerForm.ShowDialog() | Out-Null
     $WingetIntunePackagerForm = $null
+}
+
+#Show in the main window whether the user is connected. Create needs a connection and a checked app
+function Show-ConnectionStatus {
+    param ($ExpiresOn, $Message = "Not connected")
+
+    if ($ExpiresOn) {
+        $ConnectionStatusTextBlock.Text = "Connected"
+        $ConnectionStatusTextBlock.Foreground = "#FF0B6A0B"
+        $ConnectionStatusTextBlock.Tag = "Ok"
+        $ConnectionDetailsTextBlock.Text = "Connection expires on: $($ExpiresOn.ToLocalTime())"
+    }
+    else {
+        $ConnectionStatusTextBlock.Text = $Message
+        $ConnectionStatusTextBlock.Foreground = "#FFA4262C"
+        $ConnectionStatusTextBlock.Tag = $null
+        if ($Script:ConnectionSettingsError) {
+            $ConnectionDetailsTextBlock.Text = "The connection settings could not be read. Select Settings for details."
+        }
+        elseif ((Test-ConnectionSettings $Script:ConnectionSettings).Count) {
+            $ConnectionDetailsTextBlock.Text = "The connection settings are missing or incomplete."
+        }
+        else {
+            $ConnectionDetailsTextBlock.Text = "Select Connect to sign in to tenant $($Script:ConnectionSettings.TenantId)"
+        }
+    }
+    $CreateButton.IsEnabled = $ConnectionStatusTextBlock.Tag -eq "Ok" -and $IDComboBox.Tag -eq "Ok"
+}
+
+function New-ConnectionSettings ($TenantId, $ClientId, $RedirectUri) {
+
+    if ([string]::IsNullOrWhiteSpace($RedirectUri)) {
+        $RedirectUri = $DefaultRedirectUri
+    }
+    [pscustomobject]@{
+        TenantId    = "$TenantId".Trim()
+        ClientId    = "$ClientId".Trim()
+        RedirectUri = "$RedirectUri".Trim()
+    }
+}
+
+#Where config.env can be, in this order: saved by the tool, next to the tool, in the current folder
+function Get-ConfigFile {
+
+    #A compiled EXE has no script folder
+    $AppFolder = $PSScriptRoot
+    if (!$AppFolder) {
+        $AppFolder = Split-Path -Parent ([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+    }
+    $SavedConfigFile
+    Join-Path $AppFolder "config.env"
+    Join-Path (Get-Location -PSProvider FileSystem).ProviderPath "config.env"
+}
+
+#Returns empty settings if there is no config.env. Throws if the file cannot be read
+function Read-ConnectionSettings {
+
+    $ConfigFile = Get-ConfigFile | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$ConfigFile) {
+        return New-ConnectionSettings
+    }
+    try {
+        $Content = Get-Content -LiteralPath $ConfigFile -Raw -ErrorAction Stop
+        $Config = @{}
+        if ($Content) {
+            $Config = ConvertFrom-StringData $Content -ErrorAction Stop
+        }
+    }
+    catch {
+        throw "The configuration file could not be read:`n$ConfigFile`n$($_.Exception.Message)"
+    }
+    New-ConnectionSettings $Config.tenant_id $Config.client_id $Config.redirect_uri |
+        Add-Member -NotePropertyName Source -NotePropertyValue $ConfigFile -PassThru
+}
+
+function Save-ConnectionSettings ($Settings) {
+
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $SavedConfigFile) -ErrorAction Stop | Out-Null
+    $Lines = "tenant_id=$($Settings.TenantId)", "client_id=$($Settings.ClientId)", "redirect_uri=$($Settings.RedirectUri)"
+    [System.IO.File]::WriteAllLines($SavedConfigFile, [string[]]$Lines)
+}
+
+#Returns an error message for each invalid value, or an empty table
+function Test-ConnectionSettings ($Settings) {
+
+    $Guid = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    $Errors = @{}
+    if (!$Settings.TenantId) {
+        $Errors.TenantId = "Enter the tenant ID."
+    }
+    elseif ($Settings.TenantId -notmatch $Guid -and $Settings.TenantId -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') {
+        $Errors.TenantId = "This is not a tenant ID. Enter the ID or a domain like contoso.onmicrosoft.com."
+    }
+    if (!$Settings.ClientId) {
+        $Errors.ClientId = "Enter the client ID."
+    }
+    elseif ($Settings.ClientId -notmatch $Guid) {
+        $Errors.ClientId = "This is not a client ID. It looks like 00000000-0000-0000-0000-000000000000."
+    }
+    if ($Settings.RedirectUri -notmatch '^[a-z][a-z0-9+.-]*://[^\s\\]+$') {
+        $Errors.RedirectUri = "Enter a full address, for example http://localhost."
+    }
+    $Errors
+}
+
+#Dialog for the connection settings. Returns the saved settings, or nothing if the user cancels
+function Show-ConnectionSettings ($Owner, $Settings, $Message, $MessageType) {
+
+    [xml]$XAML = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    Title="Connection settings" Width="620" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="CenterOwner" Background="#FFF0F0F0">
+    <StackPanel>
+        <StackPanel Margin="20,16,20,18">
+            <Border Name="MessageBorder" BorderThickness="1" Padding="10,8" Margin="0,0,0,12" Visibility="Collapsed">
+                <TextBlock Name="MessageText" TextWrapping="Wrap"/>
+            </Border>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right"><Hyperlink Name="TenantHelpLink">Where do I find this?</Hyperlink></TextBlock>
+                <TextBlock Text="Tenant ID"/>
+            </DockPanel>
+            <TextBox Name="TenantIdBox" AutomationProperties.Name="Tenant ID" Height="24" Margin="0,4,0,0" VerticalContentAlignment="Center"/>
+            <TextBlock Name="TenantIdError" Foreground="#FFA4262C" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+            <TextBlock Text="Client ID" Margin="0,12,0,0"/>
+            <TextBox Name="ClientIdBox" AutomationProperties.Name="Client ID" Height="24" Margin="0,4,0,0" VerticalContentAlignment="Center"/>
+            <TextBlock Name="ClientIdError" Foreground="#FFA4262C" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+            <DockPanel Margin="0,12,0,0">
+                <TextBlock DockPanel.Dock="Right"><Hyperlink Name="DefaultUriLink">Use default</Hyperlink></TextBlock>
+                <TextBlock Text="Redirect URI"/>
+            </DockPanel>
+            <TextBox Name="RedirectUriBox" AutomationProperties.Name="Redirect URI" Height="24" Margin="0,4,0,0" VerticalContentAlignment="Center"/>
+            <TextBlock Name="RedirectUriError" Foreground="#FFA4262C" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+            <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button Name="ReloadButton" Content="Reload config" Width="100" Height="24"/>
+                <TextBlock Text="Reads the values from config.env again." VerticalAlignment="Center" Margin="12,0,0,0"/>
+            </StackPanel>
+        </StackPanel>
+        <Border BorderBrush="#FFD0D0D0" BorderThickness="0,1,0,0" Padding="20,10">
+            <DockPanel>
+                <Button Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" Width="90" Height="24" Margin="5,0,0,0" IsCancel="True"/>
+                <Button Name="SaveButton" DockPanel.Dock="Right" Content="Save" Width="90" Height="24" IsDefault="True"/>
+                <TextBlock Text="Saved in %APPDATA%\WingetIntunePackager\config.env" Foreground="#FF595959" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+    </StackPanel>
+</Window>
+'@
+    $Dialog = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $XAML))
+    $Dialog.Icon = $IconBase64
+    $Dialog.Owner = $Owner
+    $Fields = "TenantId", "ClientId", "RedirectUri"
+    #Shared with the event handlers. Result stays empty until the settings are saved
+    $State = @{ Result = $null }
+
+    $ShowMessage = {
+        param ($Text, $Type)
+        $Colors = @{ Info = "#FFE5F1FB", "#FF0067C0"; Warning = "#FFFFF4CE", "#FFC9A500"; Error = "#FFFDE7E9", "#FFA4262C" }
+        $Dialog.FindName("MessageText").Text = $Text
+        $MessageBorder = $Dialog.FindName("MessageBorder")
+        if ($Text) {
+            $MessageBorder.Background, $MessageBorder.BorderBrush = $Colors[$Type]
+            $MessageBorder.Visibility = "Visible"
+        }
+        else {
+            $MessageBorder.Visibility = "Collapsed"
+        }
+    }
+    $ShowSettings = {
+        param ($Values)
+        foreach ($Field in $Fields) {
+            $Dialog.FindName("${Field}Box").Text = $Values.$Field
+        }
+    }
+
+    #Each text box keeps its error text block in Tag. The error disappears when the value changes
+    foreach ($Field in $Fields) {
+        $Box = $Dialog.FindName("${Field}Box")
+        $Box.Tag = $Dialog.FindName("${Field}Error")
+        $Box.add_TextChanged({
+                $this.Tag.Visibility = "Collapsed"
+                $this.ClearValue([System.Windows.Controls.Control]::BorderBrushProperty)
+            })
+    }
+
+    $Dialog.FindName("TenantHelpLink").add_Click({
+            Open-Url "https://learn.microsoft.com/entra/fundamentals/how-to-find-tenant"
+        })
+    $Dialog.FindName("DefaultUriLink").add_Click({
+            $Dialog.FindName("RedirectUriBox").Text = $DefaultRedirectUri
+        })
+    $Dialog.FindName("ReloadButton").add_Click({
+            try {
+                $Reloaded = Read-ConnectionSettings
+                if ($Reloaded.Source) {
+                    & $ShowSettings $Reloaded
+                    & $ShowMessage "Values reloaded from $($Reloaded.Source). Select Save to use them." "Info"
+                }
+                else {
+                    & $ShowMessage "No config.env was found. Your entries have not been changed." "Error"
+                }
+            }
+            catch {
+                & $ShowMessage "$($_.Exception.Message)`nYour entries have not been changed." "Error"
+            }
+        })
+    $Dialog.FindName("SaveButton").add_Click({
+            #Do not use New-ConnectionSettings here, because it replaces an empty redirect URI
+            $Entered = [pscustomobject]@{}
+            foreach ($Field in $Fields) {
+                $Entered | Add-Member -NotePropertyName $Field -NotePropertyValue $Dialog.FindName("${Field}Box").Text.Trim()
+            }
+            $Errors = Test-ConnectionSettings $Entered
+            if ($Errors.Count) {
+                & $ShowMessage
+                foreach ($Field in $Fields | Where-Object { $Errors[$_] }) {
+                    $Box = $Dialog.FindName("${Field}Box")
+                    $Box.BorderBrush = "#FFA4262C"
+                    $Box.Tag.Text = $Errors[$Field]
+                    $Box.Tag.Visibility = "Visible"
+                }
+                $FirstInvalid = $Fields | Where-Object { $Errors[$_] } | Select-Object -First 1
+                $Dialog.FindName("${FirstInvalid}Box").Focus() | Out-Null
+                return
+            }
+            try {
+                Save-ConnectionSettings $Entered
+            }
+            catch {
+                & $ShowMessage "The settings could not be saved:`n$($_.Exception.Message)" "Error"
+                return
+            }
+            $State.Result = $Entered
+            $Dialog.DialogResult = $true
+        })
+
+    & $ShowSettings $Settings
+    if ($Message) {
+        & $ShowMessage $Message $MessageType
+    }
+    $Dialog.FindName("TenantIdBox").Focus() | Out-Null
+    $Dialog.ShowDialog() | Out-Null
+    $State.Result
 }
 
 #Open a URL in the default browser

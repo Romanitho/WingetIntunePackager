@@ -25,17 +25,19 @@ Before using the tool, you must create an app registration in Entra:
 1. In App registrations, click **New registration**.
 1. In Register an application, enter a **Name**, e.g., *WingetIntunePackager*. Leave **Supported account types** set to **Single tenant only**. Under **Redirect URI (optional)**, select **Public client/native (mobile & desktop)** and enter **https://login.microsoftonline.com/common/oauth2/nativeclient**. Click **Register**
 
-On the **Overview** page, you will find the necessary information for the configuration file (see below).
+On the **Overview** page, you will find the tenant ID and the client ID for the connection settings (see below).
 
-## Configuration file
-You can place an configuration file with the name config.env in the same folder as the executable. The configuration file should be in the following format:
+## Connection settings
+Click **Settings...** and enter the tenant ID, the client ID and the redirect URI. The tool saves them for your user account in `%APPDATA%\WingetIntunePackager\config.env` and loads them automatically the next time. If you save different values while you are connected, you have to connect again.
+
+You can also provide a file with the name config.env, for example to hand out the settings together with the tool. Place it in the same folder as the executable. It should be in the following format:
 ```
 tenant_id=
 client_id=
 redirect_uri=https://login.microsoftonline.com/common/oauth2/nativeclient
 ```
 
-The file is loaded automatically when the tool starts. If you change it while the tool is running, click **Reload config**.
+This file is used until you save the settings in the tool. If you change the file in use while the tool is running, click **Reload config** in the settings and then **Save**.
 
 
 ## App icons
