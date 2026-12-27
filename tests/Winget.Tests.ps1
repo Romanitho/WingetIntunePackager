@@ -1,0 +1,153 @@
+BeforeAll {
+    . "$PSScriptRoot\TestHelpers.ps1"
+}
+
+Describe "Get-WingetCmd" {
+    BeforeEach {
+        $Script:Winget = $null
+        Mock Get-Command {} -ParameterFilter { $Name -eq "winget.exe" }
+        Mock Resolve-Path {}
+        Mock Write-Host {}
+    }
+    AfterAll {
+        $Script:Winget = "Invoke-FakeWinget"
+    }
+
+    It "prefers winget of the user" {
+        Mock Get-Command { [pscustomobject]@{ Source = "C:\User\winget.exe" } } -ParameterFilter { $Name -eq "winget.exe" }
+        Mock Resolve-Path { [pscustomobject]@{ Path = "C:\System\winget.exe" } }
+        Get-WingetCmd
+        $Winget | Should -Be "C:\User\winget.exe"
+    }
+
+    It "uses the last system version if the user has none" {
+        Mock Resolve-Path { [pscustomobject]@{ Path = "C:\1\winget.exe" }; [pscustomobject]@{ Path = "C:\2\winget.exe" } }
+        Get-WingetCmd
+        $Winget | Should -Be "C:\2\winget.exe"
+    }
+
+    It "stops the app if winget is not installed" {
+        $Continued = $false
+        #Get-WingetCmd uses "break", which also leaves this loop
+        foreach ($Once in 1) {
+            Get-WingetCmd
+            $Continued = $true
+        }
+        $Continued | Should -BeFalse
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq "WinGet is not installed!" }
+    }
+}
+
+Describe "Get-WingetAppList" {
+    BeforeEach {
+        Mock Write-Host {}
+    }
+
+    It "reads name and ID from the table" {
+        Mock Invoke-FakeWinget {
+            "   - "
+            "Name                Id                      Version    Match"
+            "----------------------------------------------------------------"
+            "Mozilla Firefox     Mozilla.Firefox         134.0      Tag: x"
+            "Firefox Beta (de)   Mozilla.Firefox.Beta.de 135.0b1"
+        }
+        $List = @(Get-WingetAppList "firefox")
+        $List.Count | Should -Be 2
+        $List[0].Name | Should -BeExactly "Mozilla Firefox"
+        $List[0].Id | Should -BeExactly "Mozilla.Firefox"
+        $List[1].Name | Should -BeExactly "Firefox Beta (de)"
+        $List[1].Id | Should -BeExactly "Mozilla.Firefox.Beta.de"
+        Should -Invoke Invoke-FakeWinget -Times 1 -Exactly -ParameterFilter { $args[0] -eq "search" -and $args[1] -eq "firefox" }
+    }
+
+    It "returns nothing if there is no match" {
+        Mock Invoke-FakeWinget { "No package found matching input criteria." }
+        Get-WingetAppList "doesnotexist" | Should -BeNullOrEmpty
+    }
+
+    It "does not search for a single character" {
+        Mock Invoke-FakeWinget {}
+        Get-WingetAppList "a" | Should -BeNullOrEmpty
+        Should -Invoke Invoke-FakeWinget -Times 0
+    }
+}
+
+Describe "Get-WingetAppInfo" {
+    BeforeEach {
+        Mock Write-Host {}
+        Mock Find-AppIcon {}
+        Mock Get-UICulture { [pscustomobject]@{ Name = "de-DE" } }
+        Mock Invoke-FakeWinget { "Found 7-Zip [7zip.7zip]"; "Version: 24.09"; "Publisher: Igor Pavlov" }
+        Mock Invoke-WebRequest { throw "404" }
+        Mock Invoke-WebRequest {
+            [pscustomobject]@{
+                Content = @(
+                    "PackageIdentifier: 7zip.7zip"
+                    "Publisher: Igor Pavlov"
+                    "Author: Igor"
+                    "PackageName: 7-Zip"
+                    "PackageUrl: https://www.7-zip.org/"
+                    "PrivacyUrl: https://www.7-zip.org/privacy"
+                    "ShortDescription: File archiver"
+                    "Description: Free and open source"
+                    "  file archiver"
+                    "Icons:"
+                    "- IconUrl: https://example.com/7zip.png"
+                    "ManifestVersion: 1.10.0"
+                ) -join "`n"
+            }
+        } -ParameterFilter { $Uri -like "*.locale.en-US.yaml" }
+    }
+
+    It "reads the values from the manifest" {
+        Get-WingetAppInfo "7zip.7zip"
+        $AppInfo.ID | Should -BeExactly "7zip.7zip"
+        $AppInfo.Version | Should -Be "24.09"
+        $AppInfo.Publisher | Should -Be "Igor Pavlov"
+        $AppInfo.Author | Should -Be "Igor"
+        $AppInfo.PackageName | Should -Be "7-Zip"
+        $AppInfo.PackageUrl | Should -Be "https://www.7-zip.org/"
+        $AppInfo.PrivacyUrl | Should -Be "https://www.7-zip.org/privacy"
+        $AppInfo.ShortDescription | Should -Be "File archiver"
+        $AppInfo.Description | Should -Match "^Free and open source\s*file archiver\s*$"
+    }
+
+    It "loads the manifest of the current version" {
+        Get-WingetAppInfo "7zip.7zip"
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/7/7zip/7zip/24.09/7zip.7zip.locale.en-US.yaml"
+        }
+    }
+
+    It "loads the requested version" {
+        Get-WingetAppInfo "7zip.7zip" "23.01"
+        $AppInfo.Version | Should -Be "23.01"
+        Should -Invoke Invoke-FakeWinget -Times 1 -Exactly -ParameterFilter { $args -contains "--version" -and $args -contains "23.01" }
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -like "*/23.01/*en-US.yaml" }
+    }
+
+    It "prefers the values in the language of the user" {
+        Mock Invoke-WebRequest { [pscustomobject]@{ Content = "ShortDescription: Packprogramm`nManifestVersion: 1.10.0" } } -ParameterFilter { $Uri -like "*.locale.de-DE.yaml" }
+        Get-WingetAppInfo "7zip.7zip"
+        $AppInfo.ShortDescription | Should -Be "Packprogramm"
+        $AppInfo.PackageName | Should -Be "7-Zip"
+    }
+
+    It "passes the icons of the manifest on" {
+        Get-WingetAppInfo "7zip.7zip"
+        Should -Invoke Find-AppIcon -Times 1 -Exactly -ParameterFilter { @($ManifestIcons).Count -eq 1 -and $ManifestIcons[0].IconUrl -eq "https://example.com/7zip.png" }
+    }
+
+    It "uses the ID as name if there is no manifest" {
+        Mock Invoke-WebRequest { throw "404" } -ParameterFilter { $Uri -like "*.locale.en-US.yaml" }
+        Get-WingetAppInfo "7zip.7zip"
+        $AppInfo.PackageName | Should -Be "7zip.7zip"
+    }
+
+    It "returns no ID if the app does not exist" {
+        Mock Invoke-FakeWinget { "No package found matching input criteria." }
+        Get-WingetAppInfo "Missing.App"
+        $AppInfo.ID | Should -BeNullOrEmpty
+        Should -Invoke Invoke-WebRequest -Times 0
+    }
+}
