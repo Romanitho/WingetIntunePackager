@@ -127,10 +127,14 @@ Describe "Test-ConnectionSettings" {
         @((Test-ConnectionSettings (New-ConnectionSettings $Guid $Guid $_)).Keys) | Should -Be "RedirectUri"
     }
 
-    It "reports all missing values" {
-        $Errors = Test-ConnectionSettings ([pscustomobject]@{ TenantId = ""; ClientId = ""; RedirectUri = "" })
-        $Errors.Count | Should -Be 3
-        $Errors.TenantId | Should -Be "Enter the tenant ID."
-        $Errors.ClientId | Should -Be "Enter the client ID."
+    It "accepts empty values, and a tenant without a client ID" {
+        (Test-ConnectionSettings (New-ConnectionSettings)).Count | Should -Be 0
+        (Test-ConnectionSettings (New-ConnectionSettings "contoso.com")).Count | Should -Be 0
+    }
+
+    It "reports all missing values of an own Entra app" {
+        $Errors = Test-ConnectionSettings ([pscustomobject]@{ TenantId = ""; ClientId = $Guid; RedirectUri = "" })
+        $Errors.Count | Should -Be 2
+        $Errors.TenantId | Should -Be "Enter the tenant ID of your Entra app."
     }
 }
