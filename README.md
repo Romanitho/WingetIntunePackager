@@ -14,7 +14,7 @@ This tool auto create Intune app package from Winget app repository using https:
 
 ## How it works
 
-1. **Sign in**: Sign in to Intune. The first time, the tool asks for the connection settings (see below).
+1. **Sign in**: Sign in to Intune. You do not have to set up anything in Entra first (see below).
 1. **Select app**: Search the winget repository and select an app.
 1. **App details**: The tool loads the details and the icon from winget. Change anything you want to look different in Intune, and select the version and the installation options. The device architectures and the minimum Windows version also come from winget. Without a minimum version, Windows 10 1607 is used. ARM64 devices are included if there is an ARM64 or an x86 installer. x64 apps also run on ARM64 devices with Windows 11, so select **ARM64** yourself if you want that.
 1. **Create in Intune**: Check the summary and click **Create in Intune**.
@@ -27,18 +27,33 @@ The button at the top right shows the account you are signed in with. Use it at 
 
 The tool runs on Windows only, in Windows PowerShell 5.1 or in PowerShell 7. macOS and Linux are not supported.
 
-To sign in from PowerShell 7, you need the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. Without it, the sign-in opens in your browser, and you have to use **http://localhost** as redirect URI, both in the app registration below and in the tool.
+## Sign-in
 
-Before using the tool, you must create an app registration in Entra:
+By default, you sign in with the app *Microsoft Graph Command Line Tools* (client ID `14d82eec-204b-4c2f-b7e8-296a70dab67e`), which Microsoft provides in every organization. The tool uses Microsoft's PowerShell module `Microsoft.Graph.Authentication` for this and installs it for your user account at the first sign-in.
+
+- The tool requests the delegated permission `DeviceManagementApps.ReadWrite.All`. An administrator, at least a *Cloud Application Administrator*, has to approve it once. If you are one, the sign-in window asks you. You can approve it only for yourself or for the whole organization.
+- The app only gets the rights that your account has in Intune.
+- The approval applies to the app, not to this tool. Other tools that use the same app, such as Microsoft Graph PowerShell, then have the permission too, and the tool also gets permissions that were approved for the app before.
+
+If your organization blocks this app or you want to keep the permissions separate, use your own Entra app.
+
+### Your own Entra app
+
+To sign in with your own app from PowerShell 7, you need the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which is part of Windows 11. Without it, the sign-in opens in your browser, and you have to use **http://localhost** as redirect URI, both in the app registration below and in the tool.
+
+Create an app registration in Entra:
 
 1. Open the **Microsoft Entra admin center**
 1. In Microsoft Entra admin center, click **App registrations**.
 1. In App registrations, click **New registration**.
 1. In Register an application, enter a **Name**, e.g., *WingetIntunePackager*. Leave **Supported account types** set to **Single tenant only**. Under **Redirect URI (optional)**, select **Public client/native (mobile & desktop)** and enter **https://login.microsoftonline.com/common/oauth2/nativeclient**. Click **Register**
+1. Under **API permissions**, add the delegated **Microsoft Graph** permission **DeviceManagementApps.ReadWrite.All** and grant admin consent.
 
 On the **Overview** page, you will find the tenant ID and the client ID for the connection settings (see below).
 
 ## Connection settings
+You only need these settings for your own Entra app. Without a client ID, the tool uses the app from Microsoft. If you enter only a tenant ID, you sign in to this tenant, for example as a guest.
+
 Click the account button at the top right, then **Connection settings...**, and enter the tenant ID, the client ID and the redirect URI. The tool saves them for your user account in `%APPDATA%\WingetIntunePackager\config.env` and loads them automatically the next time. If you save different values while you are signed in, you have to sign in again.
 
 You can also provide a file with the name config.env, for example to hand out the settings together with the tool. Place it in the same folder as the executable. It should be in the following format:

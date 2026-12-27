@@ -47,7 +47,7 @@ Describe "Show-ConnectionSettings" {
     }
 
     It "marks invalid values until they change and does not save them" {
-        Invoke-WithDialog { $Returned.Value = Show-ConnectionSettings $null (New-ConnectionSettings) } {
+        Invoke-WithDialog { $Returned.Value = Show-ConnectionSettings $null (New-ConnectionSettings "" "client") } {
             param ($Dialog)
             $Dialog.FindName("RedirectUriBox").Text = ""
             Invoke-Click $Dialog.FindName("SaveButton")
@@ -61,6 +61,17 @@ Describe "Show-ConnectionSettings" {
         }
         $Returned.Value | Should -BeNullOrEmpty
         Should -Invoke Save-ConnectionSettings -Times 0
+    }
+
+    It "saves empty values to sign in without an own Entra app" {
+        Invoke-WithDialog { $Returned.Value = Show-ConnectionSettings $null $Settings } {
+            param ($Dialog)
+            $Dialog.FindName("TenantIdBox").Text = ""
+            $Dialog.FindName("ClientIdBox").Text = ""
+            Invoke-Click $Dialog.FindName("SaveButton")
+        }
+        $Returned.Value.ClientId | Should -BeExactly ""
+        Should -Invoke Save-ConnectionSettings -Times 1 -Exactly
     }
 
     It "stays open and shows the reason if saving fails" {

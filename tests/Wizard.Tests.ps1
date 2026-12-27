@@ -664,8 +664,24 @@ public static string[] Split(string commandLine) {
             }
         }
 
-        It "asks for missing settings first and stops if the user cancels" {
+        It "signs in without any settings" {
             $Saved = New-ConnectionSettings
+            Mock Show-ConnectionSettings {}
+            Mock Connect-MicrosoftGraph {
+                $SignInMessage.Child.Content.Text | Should -BeLike "The sign-in window from Microsoft opens*"
+                $Global:AccessToken = [pscustomobject]@{ Account = [pscustomobject]@{ Username = "admin@contoso.com" } }
+                @{ ExpiresOn = [datetime]::UtcNow.AddHours(1) }
+            }
+            Invoke-WithWizard -SignedOut {
+                Start-SignIn
+                $Wizard.Page | Should -Be "Select"
+                $SignInMessage.Visibility | Should -Be "Collapsed"
+            }
+            Should -Invoke Show-ConnectionSettings -Times 0
+        }
+
+        It "asks for missing settings first and stops if the user cancels" {
+            $Saved = New-ConnectionSettings "" "01234567-89ab-cdef-0123-456789abcdef"
             Mock Show-ConnectionSettings {}
             Invoke-WithWizard -SignedOut {
                 Start-SignIn
