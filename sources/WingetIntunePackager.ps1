@@ -1847,9 +1847,10 @@ function Invoke-EntraRequest ([securestring]$Token, $Uri, $Body) {
     if ($Uri -notlike "https://*") {
         $Uri = "https://graph.microsoft.com/v1.0/$Uri"
     }
+    $PlainToken = (New-Object System.Net.NetworkCredential "", $Token).Password
     $Request = @{
         Uri         = $Uri
-        Headers     = @{ Authorization = "Bearer $((New-Object System.Net.NetworkCredential "", $Token).Password)" }
+        Headers     = @{ Authorization = "Bearer $PlainToken" }
         ErrorAction = "Stop"
     }
     if ($Body) {
